@@ -1,7 +1,7 @@
 ---
 name: diagram
 description: Create an on-brand Canonical Mermaid diagram from a description, a document, or an existing Mermaid source. The skill fetches the brand theme from the canonical/mermaid-brand-kit. It renders the diagram with the stock Mermaid CLI. It writes the source, the SVG, and a live HTML page. Use when the user asks for a diagram, a chart, an architecture picture, a sequence diagram, a state machine, or a class model. Also use for a C4 context, an entity relationship diagram, or a Gantt chart. Also use when the user says "draw this", "diagram this", or "make a picture of". Do not trigger for a chart of measured data that belongs in a spreadsheet. Do not trigger for a bitmap or a photograph. Do not trigger for an image that already exists.
-compatibility: Requires Python 3, the Mermaid CLI (mmdc), the GitHub CLI (gh) with access to the private canonical/mermaid-brand-kit repository, and a Chrome build.
+compatibility: Requires Python 3, the Mermaid CLI (mmdc), the GitHub CLI (gh) with access to the private canonical/mermaid-brand-kit repository, and a Chrome build. The HTML page loads Mermaid from a CDN, so opening the page needs a network connection.
 ---
 
 # Diagram
@@ -142,11 +142,16 @@ and it says so when it does. A cached theme can be older than the current one.
 - The C4 family draws the person as a plain circle. The brand kit replaces it
   with a canonical person icon, and that replacement needs the kit's own
   renderer.
+- The C4 family writes its box fill as an inline style with `!important`, so
+  the theme cannot reach it. The script fixes the SVG file after the render.
+  The HTML page renders in the browser, so it shows the C4 blue that Mermaid
+  writes. Read the SVG file for the brand colours.
 - The Mermaid CLI in Mermaid 12 does not ship the ELK layout engine, so a
   flowchart uses the Dagre layout. The brand kit prefers ELK.
-- The HTML page loads the Mermaid JavaScript from `vendor/mermaid.min.js`
-  inside this skill directory. Move the page and it stops working, because the
-  script reference is relative.
+- The HTML page loads the Mermaid library from the internet, from a pinned
+  version on a CDN. The page needs a network connection when it opens. When
+  the library cannot be loaded, the page says so instead of staying blank.
+  The SVG file has no such need, because the render happens on the machine.
 - The theme does not embed the Ubuntu Sans font file. A machine without
   Ubuntu Sans installed falls back to another sans-serif face.
 - The script needs a Chrome build that matches the revision the Mermaid CLI

@@ -295,76 +295,63 @@ class SourceTest(unittest.TestCase):
 class HtmlTest(unittest.TestCase):
     """Tests for the HTML page and its view controls."""
 
-    def test_the_page_has_a_zoom_toolbar(self):
-        html = diagram.HTML_TEMPLATE.format(
+    def page(self) -> str:
+        """Return the page with a small flowchart in it."""
+        return diagram.HTML_TEMPLATE.format(
             title="t",
             background=diagram.BRAND_WHITE,
             source="flowchart LR\n  a --> b",
-            script="vendor/mermaid.min.js",
+            mermaid=diagram.MERMAID_CDN,
         )
+
+    def test_the_page_has_a_zoom_toolbar(self):
+        html = self.page()
         for control in ("zoom-in", "zoom-out", "zoom-fit", "zoom-reset"):
             self.assertIn(f'id="{control}"', html)
 
     def test_the_page_reports_the_zoom_level(self):
-        html = diagram.HTML_TEMPLATE.format(
-            title="t",
-            background=diagram.BRAND_WHITE,
-            source="flowchart LR\n  a --> b",
-            script="vendor/mermaid.min.js",
-        )
+        html = self.page()
         self.assertIn('id="zoom-level"', html)
 
     def test_the_page_does_not_cap_the_diagram_width(self):
-        html = diagram.HTML_TEMPLATE.format(
-            title="t",
-            background=diagram.BRAND_WHITE,
-            source="flowchart LR\n  a --> b",
-            script="vendor/mermaid.min.js",
-        )
+        html = self.page()
         self.assertNotIn("max-width: 100%", html)
         self.assertIn("max-width: none", html)
 
     def test_the_page_scrolls_and_pans(self):
-        html = diagram.HTML_TEMPLATE.format(
-            title="t",
-            background=diagram.BRAND_WHITE,
-            source="flowchart LR\n  a --> b",
-            script="vendor/mermaid.min.js",
-        )
+        html = self.page()
         self.assertIn("overflow: hidden", html)
         self.assertIn("wheel", html)
         self.assertIn("mousemove", html)
 
     def test_the_page_chrome_uses_only_brand_colours(self):
-        html = diagram.HTML_TEMPLATE.format(
-            title="t",
-            background=diagram.BRAND_WHITE,
-            source="flowchart LR\n  a --> b",
-            script="vendor/mermaid.min.js",
-        )
+        html = self.page()
         found = diagram.find_off_brand_colors(html)
         self.assertEqual(found, {})
 
-    def test_the_script_path_reaches_the_vendored_script(self):
-        with tempfile.TemporaryDirectory() as work:
-            output = Path(work) / "diagrams" / "page.html"
-            output.parent.mkdir(parents=True)
-            path = diagram.relative_script_path(output)
-            self.assertFalse(path.startswith("file://"))
-            self.assertTrue(
-                (output.parent / path).resolve().is_file(),
-                f"the script path {path} does not reach the vendored script",
-            )
+    def test_the_page_loads_mermaid_from_the_internet(self):
+        html = self.page()
+        self.assertIn(diagram.MERMAID_CDN, html)
+        self.assertIn("await import(", html)
+
+    def test_the_page_carries_no_vendored_script(self):
+        html = self.page()
+        self.assertNotIn("vendor/mermaid.min.js", html)
+        self.assertNotIn('src="vendor/', html)
+
+    def test_the_page_says_when_the_library_cannot_be_loaded(self):
+        html = self.page()
+        self.assertIn("catch (error)", html)
+        self.assertIn("network connection", html)
 
     def test_the_page_waits_for_the_diagram_before_the_first_fit(self):
-        html = diagram.HTML_TEMPLATE.format(
-            title="t",
-            background=diagram.BRAND_WHITE,
-            source="flowchart LR\n  a --> b",
-            script="vendor/mermaid.min.js",
-        )
+        html = self.page()
         self.assertIn("fitWhenReady", html)
         self.assertIn("diagramSize", html)
+
+    def test_the_page_fits_again_when_the_diagram_arrives(self):
+        html = self.page()
+        self.assertIn('addEventListener("mermaid-rendered"', html)
 
 
 class ChromeTest(unittest.TestCase):
@@ -492,7 +479,7 @@ class RenderTest(unittest.TestCase):
 
             html = (root / "out" / "flow.html").read_text(encoding="utf-8")
             self.assertIn("mermaid.initialize", html)
-            self.assertIn("mermaid.min.js", html)
+            self.assertIn(diagram.MERMAID_CDN, html)
             self.assertIn('id="zoom-fit"', html)
             self.assertIn('id="zoom-in"', html)
 

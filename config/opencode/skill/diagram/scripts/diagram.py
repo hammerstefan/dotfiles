@@ -25,6 +25,10 @@ avoid. The C4 family sets its own box fill and corner radius, and Mermaid
 writes them as inline styles with ``!important``, which no stylesheet can
 override. The script corrects them after the render.
 
+The HTML page pulls the Mermaid library from a CDN, from a pinned version. The
+page therefore needs a network connection when it opens, and it says so when
+the library cannot be loaded.
+
 Every step is verified. The script fails with a non-zero exit code and writes
 nothing when the brand theme cannot be fetched, when the render fails, or when
 the rendered output does not meet the brand contract.
@@ -44,15 +48,17 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-# The skill root keeps the path as the caller reached it. Resolving the path
-# here moves the skill into another directory tree, and a relative path from
-# the output directory then climbs past the filesystem root. The result is a
-# script reference that a browser cannot load.
-SKILL_ROOT = Path(__file__).absolute().parent.parent
-VENDOR_DIR = SKILL_ROOT / "vendor"
-
 BRAND_KIT_REPO = "canonical/mermaid-brand-kit"
 BRAND_KIT_PATH = "dist"
+
+# The Mermaid library that the HTML page loads. The page pulls the library
+# from the internet, so the version is pinned. A floating version would make
+# the page render a different diagram on a later day, with no change in the
+# repository.
+MERMAID_VERSION = "12.2.0"
+MERMAID_CDN = (
+    f"https://cdn.jsdelivr.net/npm/mermaid@{MERMAID_VERSION}/dist/mermaid.esm.min.mjs"
+)
 
 # The artifacts the kit generates. Each one is fetched with the GitHub CLI.
 FRONTMATTER_ARTIFACT = "brand-theme.frontmatter.yaml"
@@ -819,6 +825,14 @@ HTML_TEMPLATE = """<!doctype html>
     transform-origin: 0 0;
   }}
   .mermaid svg {{ max-width: none; height: auto; display: block; }}
+  .notice {{
+    max-width: 40em;
+    padding: 12px;
+    color: #000000;
+    background: #FFFFFF;
+    border: 1px solid #000000;
+    font-size: 16px;
+  }}
 </style>
 </head>
 <body>
@@ -837,10 +851,31 @@ HTML_TEMPLATE = """<!doctype html>
     </div>
   </div>
 </div>
-<script src="{script}"></script>
-<script>
-  mermaid.initialize({{ startOnLoad: true }});
+<script type="module">
+  (async function () {{
+    var canvas = document.getElementById("canvas");
 
+    try {{
+      var mermaid = (await import("{mermaid}")).default;
+      mermaid.initialize({{ startOnLoad: false }});
+      await mermaid.run();
+      window.dispatchEvent(new Event("mermaid-rendered"));
+    }} catch (error) {{
+      // The page pulls Mermaid from the internet. A machine without a network
+      // connection gets no diagram, so the page says so instead of staying
+      // blank.
+      var notice = document.createElement("p");
+      notice.className = "notice";
+      notice.textContent =
+        "The Mermaid library could not be loaded from the internet, so the " +
+        "diagram cannot render. This page needs a network connection. " +
+        (error && error.message ? error.message : "");
+      canvas.textContent = "";
+      canvas.appendChild(notice);
+    }}
+  }})();
+</script>
+<script>
   (function () {{
     var viewport = document.getElementById("viewport");
     var canvas = document.getElementById("canvas");
@@ -999,6 +1034,10 @@ HTML_TEMPLATE = """<!doctype html>
       }}
     }});
 
+    window.addEventListener("mermaid-rendered", function () {{
+      fitWhenReady(0);
+    }});
+
     if (document.readyState === "complete") {{
       fitWhenReady(0);
     }} else {{
@@ -1013,38 +1052,17 @@ HTML_TEMPLATE = """<!doctype html>
 """
 
 
-def write_html(output_path: Path, source: str, title: str, script_path: str) -> None:
+def write_html(output_path: Path, source: str, title: str) -> None:
     """Write the HTML page that renders the diagram in a browser."""
     output_path.write_text(
         HTML_TEMPLATE.format(
             title=title,
             background=BRAND_WHITE,
             source=source.rstrip(),
-            script=script_path,
+            mermaid=MERMAID_CDN,
         ),
         encoding="utf-8",
     )
-
-
-def relative_script_path(output_path: Path) -> str:
-    """Return the path from the HTML file to the vendored Mermaid script.
-
-    A relative path keeps the page self-contained inside the home directory.
-    A path with more parent segments than the output directory has levels
-    climbs past the filesystem root and then re-enters it, so the browser
-    cannot load the script. The script falls back to a file URI in that case.
-    """
-    script = VENDOR_DIR / "mermaid.min.js"
-    try:
-        relative = os.path.relpath(script, output_path.parent)
-    except ValueError:
-        return script.as_uri()
-    relative = relative.replace(os.sep, "/")
-    if relative.startswith("../"):
-        depth = len(Path(output_path.parent).resolve().parts)
-        if relative.count("../") > depth:
-            return script.as_uri()
-    return relative
 
 
 # ---------------------------------------------------------------------------
@@ -1108,7 +1126,7 @@ def run(
         )
 
     if write_html_page:
-        write_html(html_path, branded, name, relative_script_path(html_path))
+        write_html(html_path, branded, name)
 
     if not keep_source:
         source_path.unlink(missing_ok=True)
