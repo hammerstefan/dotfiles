@@ -43,8 +43,10 @@ DIAGRAM_SCRIPT = next(
 )
 
 # The default parent of the output directory. The files are temporary, and
-# the user's home is the place a browser can read.
-DEFAULT_PARENT = Path.home() / "tmp"
+# the user's home is the place a browser can read. The parent sits under
+# ``~/tmp`` so that a run never writes into the repository or into the
+# directory of the caller.
+DEFAULT_PARENT = Path.home() / "tmp" / "diagram-options"
 
 # The colour of the band that holds the steps an option changes. The band is
 # a pale tint of the accent colour of the page.
@@ -511,10 +513,10 @@ def _answer(spec: dict[str, Any]) -> str:
 def unique_dir(parent: Path, slug: str) -> Path:
     """A fresh directory under the parent, so two runs never share one."""
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
-    candidate = parent / f"diagram-options-{slug}-{stamp}"
+    candidate = parent / f"{slug}-{stamp}"
     counter = 1
     while candidate.exists():
-        candidate = parent / f"diagram-options-{slug}-{stamp}-{counter}"
+        candidate = parent / f"{slug}-{stamp}-{counter}"
         counter += 1
     return candidate
 

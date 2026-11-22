@@ -528,6 +528,16 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(completed.returncode, 2)
         self.assertIn("not a file", completed.stderr)
 
+    def test_the_default_output_directory_is_under_the_home_directory(self):
+        self.assertEqual(diagram.DEFAULT_OUT_DIR, Path.home() / "tmp" / "diagram")
+
+    def test_the_default_output_directory_is_not_the_working_directory(self):
+        self.assertNotEqual(
+            diagram.DEFAULT_OUT_DIR,
+            Path.cwd() / "diagrams",
+            "the script must not write into the directory of the caller",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

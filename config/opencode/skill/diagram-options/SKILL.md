@@ -30,7 +30,8 @@ page says that the theme is missing.
 ## Step 1: Write the spec
 
 The spec is one JSON object. Write it to a file outside the repository, in
-`~/tmp`, because the spec is temporary and the page is the artifact.
+`~/tmp/diagram-options`, because the spec is temporary and the page is the
+artifact.
 
 ```json
 {
@@ -92,8 +93,8 @@ The diagram of an option takes one of two forms:
 python3 "<skill-directory>/scripts/build_options_page.py" <spec.json>
 ```
 
-The script writes a fresh directory under `~/tmp`, named
-`diagram-options-<slug>-<timestamp>`, and holds:
+The script writes a fresh directory under `~/tmp/diagram-options`, named
+`<slug>-<timestamp>`, and holds:
 
 - `<option-id>.mmd` — the branded Mermaid source of every option.
 - `<option-id>.svg` — the rendered diagram of every option.
@@ -119,7 +120,7 @@ Read the page. Check that:
 Render a diagram to a PNG and read it, when a diagram holds many steps:
 
 ```bash
-mmdc --input <directory>/<option-id>.mmd --output /tmp/<option-id>.png --backgroundColor white
+mmdc --input <directory>/<option-id>.mmd --output <directory>/<option-id>.png --backgroundColor white
 ```
 
 ## Report the result

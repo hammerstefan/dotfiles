@@ -9,6 +9,9 @@ compatibility: Requires Python 3, the Mermaid CLI (mmdc), the GitHub CLI (gh) wi
 Create an on-brand Canonical Mermaid diagram. The workflow has four steps:
 choose the family, author the source, render it, and check the result.
 
+The output goes to `~/tmp/diagram` by default. The script never writes into
+the repository.
+
 ## Before you start
 
 Check that the tools are present. Run each command and stop if one fails.
@@ -75,10 +78,13 @@ Never use orange as a box colour. Orange is a connector colour only.
 ## Step 3: Render it
 
 ```bash
-python3 "<skill-directory>/scripts/diagram.py" <source.mmd> --name <name> --out-dir diagrams
+python3 "<skill-directory>/scripts/diagram.py" <source.mmd> --name <name>
 ```
 
-The script writes three files into the output directory:
+The script writes three files into the output directory. The output directory
+defaults to `~/tmp/diagram`, so a run never writes into the repository or
+into the directory of the caller. Pass `--out-dir <directory>` to choose
+another one.
 
 - `<name>.mmd` — the branded source, with the theme inlined. Keep it, so the
   diagram can be edited and re-rendered later.
@@ -101,10 +107,10 @@ layout problem, so look at the picture as well.
 Render a PNG and read it:
 
 ```bash
-mmdc --input diagrams/<name>.mmd --output /tmp/<name>.png --backgroundColor white
+mmdc --input ~/tmp/diagram/<name>.mmd --output ~/tmp/diagram/<name>.png --backgroundColor white
 ```
 
-Then look at `/tmp/<name>.png`. Check that:
+Then look at `~/tmp/diagram/<name>.png`. Check that:
 
 - no label overlaps another label or a line
 - no text is cut off at the edge of the diagram

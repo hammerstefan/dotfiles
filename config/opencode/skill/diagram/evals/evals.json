@@ -12,8 +12,8 @@
         "The source contains exactly the three elements the prompt names and no extra element.",
         "The source contains exactly the two arrows the prompt names, and no invented arrow.",
         "Every node carries the leaf role, and no node carries the highlight role.",
-        "The agent runs scripts/diagram.py with a name and the diagrams output directory.",
-        "The agent renders a PNG and reads it before it reports the result.",
+        "The agent runs scripts/diagram.py with a name, and the output goes to the ~/tmp/diagram directory.",
+        "The agent renders a PNG under the output directory and reads it before it reports the result.",
         "The agent reports the paths of the SVG and the HTML file, and names the family it used."
       ]
     },

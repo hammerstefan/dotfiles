@@ -269,12 +269,24 @@ class DirectoryTests(unittest.TestCase):
     def test_the_directory_name_holds_the_title(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             name = builder.unique_dir(Path(tmp), builder.slug_of("Which layer?")).name
-            self.assertTrue(name.startswith("diagram-options-which-layer-"))
+            self.assertTrue(name.startswith("which-layer-"))
 
     def test_the_slug_holds_no_unsafe_characters(self) -> None:
         slug = builder.slug_of("../../etc/passwd / Option")
         self.assertNotIn("/", slug)
         self.assertNotIn("..", slug)
+
+    def test_the_default_parent_is_under_the_home_directory(self) -> None:
+        self.assertEqual(
+            builder.DEFAULT_PARENT, Path.home() / "tmp" / "diagram-options"
+        )
+
+    def test_the_default_parent_is_not_the_working_directory(self) -> None:
+        self.assertNotEqual(
+            builder.DEFAULT_PARENT,
+            Path.cwd(),
+            "the script must not write into the directory of the caller",
+        )
 
 
 if __name__ == "__main__":

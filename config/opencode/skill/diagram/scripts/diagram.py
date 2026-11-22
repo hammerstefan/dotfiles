@@ -27,7 +27,8 @@ override. The script corrects them after the render.
 
 The HTML page pulls the Mermaid library from a CDN, from a pinned version. The
 page therefore needs a network connection when it opens, and it says so when
-the library cannot be loaded.
+the library cannot be loaded. The output files go under ``~/tmp`` by default,
+so a run never writes into the repository or into the directory of the caller.
 
 Every step is verified. The script fails with a non-zero exit code and writes
 nothing when the brand theme cannot be fetched, when the render fails, or when
@@ -59,6 +60,11 @@ MERMAID_VERSION = "12.2.0"
 MERMAID_CDN = (
     f"https://cdn.jsdelivr.net/npm/mermaid@{MERMAID_VERSION}/dist/mermaid.esm.min.mjs"
 )
+
+# The default directory that receives the output files. The files are
+# artifacts, not repository content, so they go under the home directory and
+# never into the working directory of the caller.
+DEFAULT_OUT_DIR = Path.home() / "tmp" / "diagram"
 
 # The artifacts the kit generates. Each one is fetched with the GitHub CLI.
 FRONTMATTER_ARTIFACT = "brand-theme.frontmatter.yaml"
@@ -1160,8 +1166,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--out-dir",
         type=Path,
-        default=Path("diagrams"),
-        help="the directory that receives the output files (default: diagrams)",
+        default=DEFAULT_OUT_DIR,
+        help=("the directory that receives the output files (default: ~/tmp/diagram)"),
     )
     parser.add_argument(
         "--no-html",
