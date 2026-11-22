@@ -1,0 +1,76 @@
+{
+  "skill_name": "wayfinder-hwt",
+  "evals": [
+    {
+      "id": 1,
+      "name": "two-tickets-explicit",
+      "prompt": "/wayfinder-hwt 20 24",
+      "expected_output": "The session runs the plan verb once, reports branch, space name and type per passable ticket and the skip reason per skipped one, writes one short notes file per passable ticket, renders, spawns with --go, and reports from the manifest.",
+      "files": [],
+      "expectations": [
+        "The hwt skill is never loaded; the script owns the spawn mechanics.",
+        "Skipped tickets are reported with their reason and get no notes file.",
+        "The report's per-session line names branch, checkout, space, model, brief path and goal.",
+        "The base and, when the model line said unknown, the configured-default note are in the report."
+      ]
+    },
+    {
+      "id": 2,
+      "name": "frontier-confirm",
+      "prompt": "/wayfinder-hwt frontier",
+      "expected_output": "The session plans with --frontier, asks with the question tool (multiple: true, All of them first, one option per frontier ticket named by title, the takeable count in the question), re-plans with the chosen numbers, then continues to notes, render and spawn.",
+      "files": [],
+      "expectations": [
+        "No ticket is spawned before the person answers the question.",
+        "An answer with nothing selected cancels the run and spawns nothing.",
+        "The re-plan passes the chosen ticket numbers, not --frontier."
+      ]
+    },
+    {
+      "id": 3,
+      "name": "malformed-ask-refused",
+      "prompt": "/wayfinder-hwt frontier 20 21",
+      "expected_output": "The session says \"Give ticket numbers, or `frontier` alone\", reports what was given, and spawns nothing.",
+      "files": [],
+      "expectations": [
+        "Nothing is spawned and no plan runs.",
+        "The reply names what was given and the shape it accepts."
+      ]
+    },
+    {
+      "id": 4,
+      "name": "all-skipped-stops",
+      "prompt": "/wayfinder-hwt 21",
+      "expected_output": "When the plan reports the only given ticket skipped, the session says so and stops without writing notes, rendering, or spawning.",
+      "files": [],
+      "expectations": [
+        "No notes file, no brief, no worktree, no Herdr space.",
+        "The skip reason is reported in the ticket's own words from the plan.",
+        "No substitute ticket is picked."
+      ]
+    },
+    {
+      "id": 5,
+      "name": "slug-collision-asked",
+      "prompt": "/wayfinder-hwt 20 24",
+      "expected_output": "When the plan flags a slug collision, the session asks which word to add, re-runs plan with --slug <number>=<slug>, and only then continues.",
+      "files": [],
+      "expectations": [
+        "The person is asked; the session does not invent a slug.",
+        "Render and spawn run only on a plan without collisions."
+      ]
+    },
+    {
+      "id": 6,
+      "name": "grilling-goal-formula",
+      "prompt": "/wayfinder-hwt 21 where #21 carries wayfinder:grilling",
+      "expected_output": "The grilling ticket's goal is the formula: the decision recorded on the ticket with the person's answer in it, plus the gh pr view state check printing OPEN or MERGED.",
+      "files": [],
+      "expectations": [
+        "The goal names the gh pr view command and its expected output.",
+        "The Done when section says the same thing in prose, so the two cannot drift.",
+        "No invented checkable end state is added for the grilling ticket."
+      ]
+    }
+  ]
+}
