@@ -1,31 +1,17 @@
 ---
 name: diagram-options
-description: Build one HTML page that compares several options of a decision, with a diagram of each option and the steps that the option changes marked in a shaded band. Use this skill whenever a decision has two or more candidate directions, layers, or implementations, and the reader needs to see how they differ. Use it when the user asks for "a comparison of the options", "one page for the options", "show the options side by side", "highlight what each option changes", "a diagram per option", or when they ask for a decision write-up that holds pictures of the alternatives. Do not use it for a single diagram with no alternatives, and do not use it for a chart of measured data that belongs in a spreadsheet.
+description: Build an HTML page that compares the options of a decision. Use it when a decision has two or more options and the reader must see how they differ. Use it for 'a comparison of the options', 'show the options side by side', or 'a diagram per option'. Not for a single diagram or a spreadsheet chart.
 compatibility: Requires Python 3. The Canonical brand theme needs the diagram skill and the GitHub CLI (gh) with access to the private canonical/mermaid-brand-kit repository, and a Chrome build. Without the diagram skill, the Mermaid CLI (mmdc) renders the diagrams with the default style.
 ---
 
 # Diagram options
 
-Build one page that holds the options of a decision, a description of each
-option, and a diagram of each option with the steps that the option changes in
-a shaded band.
+Build one page that holds the options of a decision. The page holds a
+description of each option and a diagram of each option. A shaded band marks
+the steps that the option changes.
 
 The page is the artifact. A reader compares the options in one place, sees
 what each option changes, and reads why.
-
-## Before you start
-
-Check that the tools are present. Run each command and stop if one fails.
-
-```bash
-python3 --version
-mmdc --version
-gh auth status
-```
-
-The script needs the `diagram` skill for the Canonical brand theme. It falls
-back to the Mermaid CLI on its own when the skill is not installed, and the
-page says that the theme is missing.
 
 ## Step 1: Write the spec
 
@@ -33,39 +19,9 @@ The spec is one JSON object. Write it to a file outside the repository, in
 `~/tmp/diagram-options`, because the spec is temporary and the page is the
 artifact.
 
-```json
-{
-  "title": "Which layer restores the fence placement",
-  "subtitle": "A decision ticket for the map.",
-  "question": "The question the page answers.",
-  "baseline_note": "these steps are the same in every option",
-  "legend": "The shaded band holds the steps that the option changes.",
-  "situation": ["What happens today, one line per fact."],
-  "participants": [{"id": "S", "name": "Control service"}],
-  "actors": [{"name": "Control service", "role": "runs the verb."}],
-  "options": [
-    {
-      "id": "option-a",
-      "name": "Option A",
-      "headline": "The headline of the option.",
-      "restores": "The short answer for the table.",
-      "changes": "The short answer for the table.",
-      "leaves_open": "The short answer for the table.",
-      "what": "A paragraph that says what the option does.",
-      "window": "A paragraph that says what it does to the window.",
-      "why": ["One reason per line."],
-      "diagram": {
-        "highlight_label": "THE LABEL OF THE BAND",
-        "highlight_note_over": "S,P",
-        "prefix": ["The steps that every option shares."],
-        "steps": ["The steps that this option changes."]
-      }
-    }
-  ],
-  "answer": {"summary": "The answer.", "detail": "The reason for the answer."},
-  "not_verified": ["What no run has tested."]
-}
-```
+The example spec in `examples/fence-options.json` is a complete spec of a
+four-option decision. Copy it and edit it as the starting point. It holds
+every field that the page can use.
 
 The fields that the page needs:
 
@@ -98,35 +54,49 @@ The script writes a fresh directory under `~/tmp/diagram-options`, named
 
 - `<option-id>.mmd` — the branded Mermaid source of every option.
 - `<option-id>.svg` — the rendered diagram of every option.
+- `<option-id>.png` — a picture of every diagram.
 - `options.html` — the page, with the diagram of every option inlined as SVG,
   so the page needs no JavaScript and opens in any browser.
 
-Pass `--out-dir <directory>` to choose the directory, and `--open` to open the
-page in the browser of the host.
+The script prints a summary of the page. The summary names the path of the
+page and the path of the directory. It names the theme, every option with its
+band labels, and the path of every file.
 
-Nothing is written to the repository. The directory under `~/tmp` is the whole
-artifact, and it can be removed with `rm -rf`.
+Pass `--out-dir <directory>` to choose the directory, and `--open` to open
+the page in the browser of the host.
+
+The script checks the spec before it writes anything. It writes nothing and
+exits with code 2 when the spec does not hold what the page needs, and the
+message names every problem. It checks the page that it built as well.
+
+The script never writes into the repository. The directory under `~/tmp` is
+the whole artifact, and it can be removed with `rm -rf`.
 
 ## Step 3: Check the result
 
-Read the page. Check that:
+Read the summary that the script printed, not the page. The page holds the
+SVG of every diagram, so reading the page costs far more than the check is
+worth.
 
-- every option has its section, its description, and its diagram
-- the band holds the steps that the option changes, and the label names the
-  change
-- the comparison table names the same options as the sections
-- no label overlaps another label, and no text is cut off at the edge
+The script checks that every option has its section and its diagram. It
+checks that the band holds the steps that the option changes. It checks that
+the label names the change. It checks that the comparison table names the
+same options as the sections.
 
-Render a diagram to a PNG and read it, when a diagram holds many steps:
+Look at the picture of an option when its diagram holds many steps. Check
+that:
 
-```bash
-mmdc --input <directory>/<option-id>.mmd --output <directory>/<option-id>.png --backgroundColor white
-```
+- no label overlaps another label or a line
+- no text is cut off at the edge of the diagram
+- the nodes are in a sensible order for the option
 
 ## Report the result
 
 Tell the user the path of the page and the path of the directory. Name the
 options the page holds. State what was not verified, when the spec says so.
+
+When the script reports that the theme came from the local cache, say so. A
+cached theme can be older than the current kit.
 
 ## Notes
 
@@ -137,10 +107,5 @@ options the page holds. State what was not verified, when the spec says so.
   diagram knows what the option does.
 - The `baseline_note` at the top of the page marks the steps that every
   option shares, so the eye goes to the difference.
-- The script checks the spec before it writes anything. It writes nothing and
-  exits with code 2 when the spec does not hold what the page needs, and the
-  message names every problem.
 - The script never writes outside the directory it chose, and two runs never
   share a directory.
-- The example spec in `examples/fence-options.json` is a complete spec of a
-  four-option decision. Copy it and edit it as the starting point.

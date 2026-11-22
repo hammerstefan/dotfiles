@@ -13,6 +13,7 @@ environment cannot provide one. The tests that need neither always run.
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import sys
@@ -292,6 +293,136 @@ class SourceTest(unittest.TestCase):
         self.assertNotIn("classDef leaf", source)
 
 
+class ThemeFetchTest(unittest.TestCase):
+    """The theme arrives in one request."""
+
+    def test_it_reads_both_artifacts_in_one_query(self):
+        calls = []
+
+        def fake_graphql(names):
+            calls.append(names)
+            return {
+                diagram.FRONTMATTER_ARTIFACT: "frontmatter",
+                diagram.FLOWCHART_ARTIFACT: "classdefs",
+            }
+
+        original = diagram._fetch_with_gh_graphql
+        original_cache = diagram.cache_dir
+        with tempfile.TemporaryDirectory() as work:
+            diagram._fetch_with_gh_graphql = fake_graphql
+            diagram.cache_dir = lambda: Path(work)
+            try:
+                frontmatter, class_defs, cached = diagram.fetch_theme()
+            finally:
+                diagram._fetch_with_gh_graphql = original
+                diagram.cache_dir = original_cache
+
+        self.assertEqual(frontmatter, "frontmatter")
+        self.assertEqual(class_defs, "classdefs")
+        self.assertFalse(cached)
+        self.assertEqual(calls, [diagram.BRAND_KIT_ARTIFACTS])
+
+    def test_it_falls_back_to_one_request_per_artifact(self):
+        def fake_graphql(names):
+            raise diagram.DiagramError("the query failed")
+
+        def fake_fetch(name):
+            return f"text of {name}", False
+
+        original_graphql = diagram._fetch_with_gh_graphql
+        original_fetch = diagram.fetch_artifact
+        diagram._fetch_with_gh_graphql = fake_graphql
+        diagram.fetch_artifact = fake_fetch
+        try:
+            frontmatter, class_defs, cached = diagram.fetch_theme()
+        finally:
+            diagram._fetch_with_gh_graphql = original_graphql
+            diagram.fetch_artifact = original_fetch
+
+        self.assertEqual(frontmatter, f"text of {diagram.FRONTMATTER_ARTIFACT}")
+        self.assertEqual(class_defs, f"text of {diagram.FLOWCHART_ARTIFACT}")
+        self.assertFalse(cached)
+
+    def test_the_query_names_both_artifacts(self):
+        calls = []
+
+        def fake_run(command, **kwargs):
+            calls.append(command)
+            payload = {
+                "data": {
+                    "repository": {
+                        "a0": {"text": "front"},
+                        "a1": {"text": "defs"},
+                    }
+                }
+            }
+            return subprocess.CompletedProcess(command, 0, json.dumps(payload), "")
+
+        original = diagram.subprocess.run
+        diagram.subprocess.run = fake_run
+        try:
+            texts = diagram._fetch_with_gh_graphql(diagram.BRAND_KIT_ARTIFACTS)
+        finally:
+            diagram.subprocess.run = original
+
+        self.assertEqual(texts[diagram.FRONTMATTER_ARTIFACT], "front")
+        self.assertEqual(texts[diagram.FLOWCHART_ARTIFACT], "defs")
+        self.assertEqual(calls[0][:2], ["gh", "api"])
+        query = calls[0][-1]
+        self.assertIn(diagram.FRONTMATTER_ARTIFACT, query)
+        self.assertIn(diagram.FLOWCHART_ARTIFACT, query)
+
+    def test_it_fails_when_an_artifact_comes_back_empty(self):
+        def fake_run(command, **kwargs):
+            payload = {"data": {"repository": {"a0": {"text": "front"}, "a1": None}}}
+            return subprocess.CompletedProcess(command, 0, json.dumps(payload), "")
+
+        original = diagram.subprocess.run
+        diagram.subprocess.run = fake_run
+        try:
+            with self.assertRaises(diagram.DiagramError):
+                diagram._fetch_with_gh_graphql(diagram.BRAND_KIT_ARTIFACTS)
+        finally:
+            diagram.subprocess.run = original
+
+
+class PictureTest(unittest.TestCase):
+    """The picture follows the diagram."""
+
+    def test_it_scales_the_picture_to_the_view_box(self):
+        width, height = diagram._window_size('<svg viewBox="0 0 100 200"></svg>')
+        self.assertEqual((width, height), (200, 400))
+
+    def test_it_keeps_a_large_picture_within_the_budget(self):
+        width, height = diagram._window_size('<svg viewBox="0 0 4000 4000"></svg>')
+        self.assertLessEqual(max(width, height), diagram.PNG_MAX_SIDE)
+
+    def test_it_falls_back_to_a_default_size(self):
+        width, height = diagram._window_size("<svg></svg>")
+        self.assertEqual((width, height), (1200, 800))
+
+    def test_it_stretches_the_root_element(self):
+        svg = '<svg id="my-svg" viewBox="0 0 10 10"><g/></svg>'
+        stretched = diagram._scaled_svg(svg)
+        self.assertIn('style="width:100%;height:100%"', stretched)
+
+    def test_it_writes_a_picture(self):
+        if diagram.find_chrome() is None:
+            self.skipTest("no browser is available")
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            svg = root / "x.svg"
+            svg.write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
+                '<rect width="100" height="100" fill="#E95420"/></svg>',
+                encoding="utf-8",
+            )
+            png = root / "x.png"
+            diagram.render_png(svg, png)
+            self.assertTrue(png.is_file())
+            self.assertGreater(png.stat().st_size, 0)
+
+
 class HtmlTest(unittest.TestCase):
     """Tests for the HTML page and its view controls."""
 
@@ -338,6 +469,16 @@ class HtmlTest(unittest.TestCase):
         html = self.page()
         self.assertNotIn("vendor/mermaid.min.js", html)
         self.assertNotIn('src="vendor/', html)
+
+    def test_every_button_carries_an_accessible_name(self):
+        html = self.page()
+        self.assertEqual(html.count("aria-label="), 4)
+        for control in ("zoom-in", "zoom-out", "zoom-fit", "zoom-reset"):
+            self.assertIn(f'id="{control}"', html)
+
+    def test_the_zoom_level_is_announced(self):
+        html = self.page()
+        self.assertIn('aria-live="polite"', html)
 
     def test_the_page_says_when_the_library_cannot_be_loaded(self):
         html = self.page()
@@ -483,6 +624,35 @@ class RenderTest(unittest.TestCase):
             self.assertIn('id="zoom-fit"', html)
             self.assertIn('id="zoom-in"', html)
 
+    def test_it_writes_a_picture_of_the_diagram(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            source = root / "flow.mmd"
+            source.write_text(
+                "flowchart LR\n  a[Alpha]:::leaf --> b[Beta]:::leaf\n",
+                encoding="utf-8",
+            )
+            result = diagram.run(source, "flow", root / "out", True, True)
+
+            picture = result["files"]["png"]
+            if picture is None:
+                self.skipTest("no browser is available")
+            self.assertTrue(Path(picture).is_file())
+            self.assertGreater(Path(picture).stat().st_size, 0)
+
+    def test_it_can_leave_the_picture_out(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            source = root / "flow.mmd"
+            source.write_text(
+                "flowchart LR\n  a[Alpha]:::leaf --> b[Beta]:::leaf\n",
+                encoding="utf-8",
+            )
+            result = diagram.run(
+                source, "flow", root / "out", False, True, write_picture=False
+            )
+            self.assertIsNone(result["files"]["png"])
+
     def test_it_renders_a_c4_diagram_without_off_brand_colours(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
@@ -527,6 +697,45 @@ class CommandTest(unittest.TestCase):
         )
         self.assertEqual(completed.returncode, 2)
         self.assertIn("not a file", completed.stderr)
+
+    def test_it_reports_a_missing_source(self):
+        completed = subprocess.run(
+            [sys.executable, str(SCRIPTS / "diagram.py")],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(completed.returncode, 2)
+        self.assertIn("--stdin", completed.stderr)
+
+    def test_it_refuses_a_source_file_and_standard_input_together(self):
+        with tempfile.TemporaryDirectory() as work:
+            source = Path(work) / "x.mmd"
+            source.write_text("flowchart LR\n  a --> b\n", encoding="utf-8")
+            completed = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPTS / "diagram.py"),
+                    str(source),
+                    "--stdin",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertEqual(completed.returncode, 2)
+        self.assertIn("not both", completed.stderr)
+
+    def test_it_refuses_empty_standard_input(self):
+        completed = subprocess.run(
+            [sys.executable, str(SCRIPTS / "diagram.py"), "--stdin"],
+            input="",
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(completed.returncode, 1)
+        self.assertIn("no Mermaid source", completed.stderr)
 
     def test_the_default_output_directory_is_under_the_home_directory(self):
         self.assertEqual(diagram.DEFAULT_OUT_DIR, Path.home() / "tmp" / "diagram")

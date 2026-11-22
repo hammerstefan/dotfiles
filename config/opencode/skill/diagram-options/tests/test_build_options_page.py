@@ -7,7 +7,9 @@ covered by running the script on the example spec.
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import tempfile
 import unittest
@@ -220,19 +222,36 @@ class BuildTests(unittest.TestCase):
         self.directory = Path(self.tmp.name) / "out"
         self.spec_path = Path(self.tmp.name) / "spec.json"
         self.spec_path.write_text(json.dumps(small_spec()), encoding="utf-8")
-        self.original = builder.render_diagram
-        builder.render_diagram = self.fake_render
+        self.original = builder.render_option
+        self.original_module = builder.load_diagram_module
+        builder.render_option = self.fake_render
+        builder.load_diagram_module = lambda: None
         self.addCleanup(self.restore)
 
     def restore(self) -> None:
-        builder.render_diagram = self.original
+        builder.render_option = self.original
+        builder.load_diagram_module = self.original_module
 
-    def fake_render(self, source_path: Path, name: str, out_dir: Path) -> Path:
+    def fake_render(
+        self,
+        spec: dict,
+        option: dict,
+        out_dir: Path,
+        diagram,
+        theme,
+    ) -> dict:
+        name = option["id"]
+        source = out_dir / f"{name}.mmd"
+        source.write_text("sequenceDiagram\n", encoding="utf-8")
         svg = out_dir / f"{name}.svg"
         svg.write_text(
-            f'<svg id="{name}"><text>{source_path.stem}</text></svg>', encoding="utf-8"
+            f'<svg id="{name}"><text>{source.stem}</text></svg>', encoding="utf-8"
         )
-        return svg
+        return {
+            "source_path": str(source),
+            "svg_path": str(svg),
+            "png_path": None,
+        }
 
     def test_the_run_writes_the_page_and_the_diagrams(self) -> None:
         code = builder.build(self.spec_path, self.directory, False)
@@ -253,6 +272,170 @@ class BuildTests(unittest.TestCase):
         builder.build(self.spec_path, self.directory, False)
         after = set(Path(self.tmp.name).iterdir())
         self.assertEqual(after - before, {self.directory})
+
+    def test_the_run_prints_a_summary_of_the_page(self) -> None:
+        builder.build(self.spec_path, self.directory, False)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            builder.build(self.spec_path, self.directory, False)
+        printed = output.getvalue()
+        self.assertIn("options: 2", printed)
+        self.assertIn("Option A", printed)
+        self.assertIn("THIS OPTION ADDS THE RESTORE", printed)
+        self.assertIn("option-a.svg", printed)
+        self.assertIn("The control service restores it.", printed)
+        self.assertIn("What the command did after the limit.", printed)
+
+
+class PageCheckTests(unittest.TestCase):
+    """The script checks the page it built."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        svg = Path(self.tmp.name) / "option.svg"
+        svg.write_text('<svg id="my-svg"><g/></svg>', encoding="utf-8")
+        self.spec = small_spec()
+        self.options = []
+        for option in self.spec["options"]:
+            rendered = dict(option)
+            rendered["svg_path"] = str(svg)
+            self.options.append(rendered)
+        self.page = builder.build_page(self.spec, self.options)
+
+    def test_a_good_page_has_no_problems(self) -> None:
+        self.assertEqual(builder.check_page(self.spec, self.options, self.page), [])
+
+    def test_it_reports_a_page_without_a_section(self) -> None:
+        problems = builder.check_page(
+            self.spec, self.options, self.page.replace("Option A:", "Option Z:")
+        )
+        self.assertTrue(any("no section for Option A" in p for p in problems))
+
+    def test_it_reports_a_page_without_a_table_row(self) -> None:
+        problems = builder.check_page(
+            self.spec, self.options, self.page.replace("<b>Option A</b>", "Option Z")
+        )
+        self.assertTrue(any("no row for Option A" in p for p in problems))
+
+    def test_it_reports_a_page_without_a_band_label(self) -> None:
+        problems = builder.check_page(
+            self.spec,
+            self.options,
+            self.page.replace("THIS OPTION ADDS THE RESTORE", "SOMETHING ELSE"),
+        )
+        self.assertTrue(any("no band label" in p for p in problems))
+
+    def test_it_reports_a_page_without_a_diagram(self) -> None:
+        self.options[0]["svg_path"] = None
+        problems = builder.check_page(self.spec, self.options, self.page)
+        self.assertTrue(any("no diagram for Option A" in p for p in problems))
+
+    def test_it_reports_a_page_without_the_answer(self) -> None:
+        problems = builder.check_page(
+            self.spec,
+            self.options,
+            self.page.replace("The control service restores it.", ""),
+        )
+        self.assertTrue(any("no answer" in p for p in problems))
+
+
+class InlineSvgTests(unittest.TestCase):
+    """Every diagram on the page has an id of its own."""
+
+    SVG = (
+        '<svg id="my-svg" viewBox="0 0 10 10"><style>#my-svg .node{fill:red}'
+        "#my-svg-computer{fill:blue}</style><g/></svg>"
+    )
+
+    def test_it_gives_the_diagram_its_own_id(self) -> None:
+        inlined = builder.inline_svg(self.SVG, 2)
+        self.assertIn('id="diagram-2"', inlined)
+        self.assertNotIn('id="my-svg"', inlined)
+
+    def test_the_rules_follow_the_id(self) -> None:
+        inlined = builder.inline_svg(self.SVG, 2)
+        self.assertIn("#diagram-2 .node", inlined)
+        self.assertNotIn("#my-svg .node", inlined)
+
+    def test_it_leaves_the_other_ids_alone(self) -> None:
+        inlined = builder.inline_svg(self.SVG, 2)
+        self.assertIn("#my-svg-computer", inlined)
+
+
+class RenderFailureTests(unittest.TestCase):
+    """A diagram that does not render becomes a clean error."""
+
+    class FakeDiagramError(RuntimeError):
+        """Stands in for the error of the diagram script."""
+
+    class FakeDiagram:
+        """A diagram script whose render fails."""
+
+        DiagramError = None  # set below
+
+        def detect_family(self, body):
+            return "sequence"
+
+        def build_source(self, body, frontmatter, class_defs, family):
+            return body
+
+        def render_svg(self, source_path, svg_path):
+            raise self.DiagramError("the Mermaid render failed")
+
+        def repair_svg(self, svg):
+            return svg
+
+        def check_brand(self, svg, family):
+            return []
+
+        def render_png(self, svg_path, png_path):
+            raise self.DiagramError("no browser")
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.directory = Path(self.tmp.name) / "out"
+        self.directory.mkdir()
+        self.spec = small_spec()
+        self.diagram = self.FakeDiagram()
+        self.diagram.DiagramError = self.FakeDiagramError
+        self.diagram.DiagramError = self.FakeDiagramError
+
+    def test_a_failed_render_becomes_a_render_error(self) -> None:
+        with self.assertRaises(builder.RenderError) as caught:
+            builder.render_option(
+                self.spec,
+                self.spec["options"][0],
+                self.directory,
+                self.diagram,
+                ("frontmatter", "classdefs", False),
+            )
+        self.assertIn("did not render", str(caught.exception))
+
+
+class SummaryTests(unittest.TestCase):
+    """The summary tells the reader what the page holds."""
+
+    def test_it_names_every_option_and_every_file(self) -> None:
+        spec = small_spec()
+        options = []
+        for option in spec["options"]:
+            rendered = dict(option)
+            rendered["svg_path"] = f"/tmp/{option['id']}.svg"
+            rendered["png_path"] = f"/tmp/{option['id']}.png"
+            options.append(rendered)
+        text = builder.summarise(
+            spec, options, Path("/tmp/options.html"), Path("/tmp"), "the brand theme"
+        )
+        self.assertIn("options: 2", text)
+        self.assertIn("Option A", text)
+        self.assertIn("THIS OPTION ADDS THE RESTORE", text)
+        self.assertIn("/tmp/option-a.svg", text)
+        self.assertIn("/tmp/option-a.png", text)
+        self.assertIn("the brand theme", text)
+        self.assertIn("answer: The control service restores it.", text)
+        self.assertIn("not verified: What the command did after the limit.", text)
 
 
 class DirectoryTests(unittest.TestCase):

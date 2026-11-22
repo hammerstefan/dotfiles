@@ -6,6 +6,11 @@ It writes the Mermaid source of every option, renders each one, and writes a
 single HTML page that holds the descriptions, a comparison table, and the
 diagram of every option with the differing steps in a shaded band.
 
+The build reads the brand theme once, and the diagrams render at the same
+time. The script then checks the page that it built and prints a summary of
+it, so that the reader does not have to read the page itself. The page holds
+the SVG of every diagram, so reading it costs far more than the check.
+
 The output directory defaults to a fresh directory under ``~/tmp``, so a run
 leaves nothing in the repository and two runs never share a directory.
 
@@ -18,15 +23,20 @@ from __future__ import annotations
 
 import argparse
 import html
+import importlib.util
 import json
-import os
 import re
 import shutil
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
+
+# The number of diagrams that render at the same time. Every diagram needs a
+# browser of its own, so the number is kept small.
+MAX_PARALLEL_RENDERS = 4
 
 # The diagram skill renders with the Canonical brand theme. The skill sits
 # next to this one in the installed skill directory, and it also sits in the
@@ -314,43 +324,129 @@ def _note_over(band: dict[str, Any], participants: list[dict[str, Any]]) -> str:
 # -- the render ----------------------------------------------------------
 
 
-def render_diagram(source_path: Path, name: str, out_dir: Path) -> Path:
-    """Render one Mermaid source and return the path of the SVG."""
-    if DIAGRAM_SCRIPT.is_file():
-        command = [
-            sys.executable,
-            str(DIAGRAM_SCRIPT),
-            str(source_path),
-            "--name",
-            name,
-            "--out-dir",
-            str(out_dir),
-            "--no-html",
-        ]
-    elif shutil.which("mmdc"):
-        command = [
-            "mmdc",
-            "--input",
-            str(source_path),
-            "--output",
-            str(out_dir / f"{name}.svg"),
-            "--backgroundColor",
-            "white",
-        ]
+def load_diagram_module() -> Any:
+    """Load the diagram script as a module, when the skill is installed.
+
+    The script owns the brand theme, the brand repair and the brand check.
+    Loading it as a module lets one build share one theme fetch, instead of
+    one script run and one fetch per option.
+    """
+    for path in DIAGRAM_SCRIPT_CANDIDATES:
+        if not path.is_file():
+            continue
+        spec = importlib.util.spec_from_file_location("diagram_skill", path)
+        if spec is None or spec.loader is None:
+            continue
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    return None
+
+
+def fetch_theme(diagram: Any) -> tuple[str, str, bool] | None:
+    """Read the brand theme once for the whole build."""
+    if diagram is None:
+        return None
+    frontmatter_artifact, class_defs_artifact, cached = diagram.fetch_theme()
+    return (
+        diagram.extract_frontmatter(frontmatter_artifact),
+        diagram.flowchart_class_defs(class_defs_artifact),
+        cached,
+    )
+
+
+def render_option(
+    spec: dict[str, Any],
+    option: dict[str, Any],
+    out_dir: Path,
+    diagram: Any,
+    theme: tuple[str, str, bool] | None,
+) -> dict[str, Any]:
+    """Render the diagram of one option and write its files.
+
+    The files are the branded Mermaid source, the SVG, and the PNG that shows
+    the layout of the SVG.
+    """
+    name = option["id"]
+    body = mermaid_source(spec, option)
+    source_path = out_dir / f"{name}.mmd"
+    svg_path = out_dir / f"{name}.svg"
+    png_path = out_dir / f"{name}.png"
+
+    if diagram is not None and theme is not None:
+        try:
+            family = diagram.detect_family(body)
+            branded = diagram.build_source(body, theme[0], theme[1], family)
+            source_path.write_text(branded, encoding="utf-8")
+            diagram.render_svg(source_path, svg_path)
+            svg = diagram.repair_svg(svg_path.read_text(encoding="utf-8"))
+            svg_path.write_text(svg, encoding="utf-8")
+            problems = diagram.check_brand(svg, family)
+        except diagram.DiagramError as exc:
+            raise RenderError(f"the diagram {name} did not render: {exc}") from exc
+        if problems:
+            raise RenderError(
+                f"the diagram {name} does not meet the brand contract:\n"
+                + "\n".join(f"  - {problem}" for problem in problems)
+            )
+        try:
+            diagram.render_png(svg_path, png_path)
+        except diagram.DiagramError:
+            png_path.unlink(missing_ok=True)
     else:
+        source_path.write_text(body, encoding="utf-8")
+        render_with_mmdc(source_path, svg_path, png_path)
+
+    if not svg_path.is_file():
+        raise RenderError(f"the diagram {name} did not write {svg_path}")
+
+    return {
+        "source_path": str(source_path),
+        "svg_path": str(svg_path),
+        "png_path": str(png_path) if png_path.is_file() else None,
+    }
+
+
+def render_with_mmdc(source_path: Path, svg_path: Path, png_path: Path) -> None:
+    """Render one diagram with the Mermaid CLI alone."""
+    if not shutil.which("mmdc"):
         raise RenderError(
             "neither the diagram skill nor the Mermaid CLI is available, so no "
             "diagram can be rendered"
         )
+    command = [
+        "mmdc",
+        "--input",
+        str(source_path),
+        "--output",
+        str(svg_path),
+        "--backgroundColor",
+        "white",
+    ]
     result = subprocess.run(command, capture_output=True, text=True, check=False)
     if result.returncode != 0:
         message = (result.stderr or result.stdout).strip().splitlines()
         detail = message[-1] if message else "the render failed"
-        raise RenderError(f"the diagram {name} did not render: {detail}")
-    svg = out_dir / f"{name}.svg"
-    if not svg.is_file():
-        raise RenderError(f"the diagram {name} did not write {svg}")
-    return svg
+        raise RenderError(f"the diagram did not render: {detail}")
+
+    # The picture serves the layout check. The SVG is the artefact, so a
+    # missing picture is a note and not a failure.
+    picture = subprocess.run(
+        [
+            "mmdc",
+            "--input",
+            str(source_path),
+            "--output",
+            str(png_path),
+            "--backgroundColor",
+            "white",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if picture.returncode != 0 or not png_path.is_file():
+        png_path.unlink(missing_ok=True)
 
 
 def theme_is_present() -> bool:
@@ -361,8 +457,14 @@ def theme_is_present() -> bool:
 # -- the page ------------------------------------------------------------
 
 
-def build_page(spec: dict[str, Any], options: list[dict[str, Any]]) -> str:
+def build_page(
+    spec: dict[str, Any],
+    options: list[dict[str, Any]],
+    theme_present: bool | None = None,
+) -> str:
     """The one HTML page that holds every option."""
+    if theme_present is None:
+        theme_present = theme_is_present()
     parts: list[str] = []
     parts.append(_head(spec))
     parts.append(f"<h1>{html.escape(spec['title'])}</h1>")
@@ -392,8 +494,8 @@ def build_page(spec: dict[str, Any], options: list[dict[str, Any]]) -> str:
     if _text(spec.get("legend")):
         parts.append(f'<div class="key">{html.escape(spec["legend"])}</div>')
     parts.append(_table(options))
-    for option in options:
-        parts.append(_option_section(spec, option))
+    for index, option in enumerate(options, start=1):
+        parts.append(_option_section(spec, option, index))
     parts.append(_answer(spec))
     not_verified = spec.get("not_verified") or []
     if not_verified:
@@ -402,7 +504,7 @@ def build_page(spec: dict[str, Any], options: list[dict[str, Any]]) -> str:
         for line in not_verified:
             parts.append(f"<li>{html.escape(line)}</li>")
         parts.append("</ul>")
-    if not theme_is_present():
+    if not theme_present:
         parts.append(
             '<div class="key">The Canonical brand theme is not installed, so the '
             "diagrams in this page carry the default Mermaid style.</div>"
@@ -441,7 +543,7 @@ def _table(options: list[dict[str, Any]]) -> str:
     return "\n".join(parts)
 
 
-def _option_section(spec: dict[str, Any], option: dict[str, Any]) -> str:
+def _option_section(spec: dict[str, Any], option: dict[str, Any], index: int) -> str:
     """One section of the page, with the diagram of one option."""
     parts = ["<hr>"]
     parts.append(
@@ -467,7 +569,7 @@ def _option_section(spec: dict[str, Any], option: dict[str, Any]) -> str:
     svg = option.get("svg_path")
     if svg:
         parts.append('<div class="figure">')
-        parts.append(Path(svg).read_text(encoding="utf-8"))
+        parts.append(inline_svg(Path(svg).read_text(encoding="utf-8"), index))
         parts.append("</div>")
     source = option.get("source_path")
     if source:
@@ -477,6 +579,23 @@ def _option_section(spec: dict[str, Any], option: dict[str, Any]) -> str:
         )
         parts.append("</details>")
     return "\n".join(parts)
+
+
+def inline_svg(svg: str, index: int) -> str:
+    """Return the SVG with a root element of its own.
+
+    Mermaid gives every diagram the same root id. Four diagrams on one page
+    then share that id, which is invalid HTML, and the rules of one diagram
+    reach the others. Each diagram gets an id of its own, and the rules that
+    name it follow.
+    """
+    identifier = f"diagram-{index}"
+    match = re.search(r"<svg\b[^>]*>", svg)
+    if match is None:
+        return svg
+    tag = match.group(0).replace('id="my-svg"', f'id="{identifier}"')
+    svg = svg[: match.start()] + tag + svg[match.end() :]
+    return re.sub(r"#my-svg(?![-\w])", f"#{identifier}", svg)
 
 
 def _band_labels(option: dict[str, Any]) -> list[str]:
@@ -544,32 +663,135 @@ def open_in_browser(path: Path) -> None:
 # -- the run -------------------------------------------------------------
 
 
+def check_page(
+    spec: dict[str, Any], options: list[dict[str, Any]], page: str
+) -> list[str]:
+    """The problems that keep the page from holding what it needs.
+
+    The page holds the SVG of every option, so it costs tens of thousands of
+    tokens to read. The script checks the page itself, so that the reader can
+    trust the summary instead.
+    """
+    problems: list[str] = []
+    for option in options:
+        name = option["name"]
+        if f"<h2>{html.escape(name)}:" not in page:
+            problems.append(f"the page has no section for {name}")
+        if f"<b>{html.escape(name)}</b>" not in page:
+            problems.append(f"the comparison table has no row for {name}")
+        for label in _band_labels(option):
+            if html.escape(label) not in page:
+                problems.append(f"the page has no band label {label}")
+        if not option.get("svg_path"):
+            problems.append(f"the page has no diagram for {name}")
+    if page.count("<svg") != len(options):
+        problems.append("the page does not hold one diagram per option")
+    answer = (spec.get("answer") or {}).get("summary")
+    if _text(answer) and html.escape(answer) not in page:
+        problems.append("the page has no answer")
+    return problems
+
+
+def summarise(
+    spec: dict[str, Any],
+    options: list[dict[str, Any]],
+    page_path: Path,
+    directory: Path,
+    theme_note: str,
+) -> str:
+    """Return the text that describes the page.
+
+    This text is what the reader needs. It names every option, every band and
+    every file, in a few lines. The page itself holds the SVG of every
+    diagram, so reading the page costs far more.
+    """
+    lines: list[str] = []
+    lines.append(f"page: {page_path}")
+    lines.append(f"directory: {directory}")
+    lines.append(f"theme: {theme_note}")
+    lines.append(f"options: {len(options)}")
+    for option in options:
+        lines.append(
+            f"  {option['id']}  {option['name']}: {option.get('headline', '')}"
+        )
+        for label in _band_labels(option):
+            lines.append(f"    band: {label}")
+        lines.append(f"    diagram: {option['svg_path']}")
+        if option.get("png_path"):
+            lines.append(f"    picture: {option['png_path']}")
+    answer = (spec.get("answer") or {}).get("summary", "")
+    lines.append(f"answer: {answer}")
+    for item in spec.get("not_verified") or []:
+        lines.append(f"not verified: {item}")
+    return "\n".join(lines)
+
+
 def build(spec_path: Path, out_dir: Path | None, open_page: bool) -> int:
     """Run the whole build and return the exit code."""
     spec = load_spec(spec_path)
     if out_dir is None:
         out_dir = unique_dir(DEFAULT_PARENT, slug_of(spec["title"]))
     out_dir.mkdir(parents=True, exist_ok=True)
-    options: list[dict[str, Any]] = []
-    for option in spec["options"]:
-        name = option["id"]
-        source_text = mermaid_source(spec, option)
-        source_path = out_dir / f"{name}.mmd"
-        source_path.write_text(source_text, encoding="utf-8")
-        svg_path = render_diagram(source_path, name, out_dir)
-        rendered = dict(option)
-        rendered["source_path"] = str(source_path)
-        rendered["svg_path"] = str(svg_path)
-        options.append(rendered)
+
+    diagram = load_diagram_module()
+    theme = None
+    if diagram is not None:
+        try:
+            theme = fetch_theme(diagram)
+        except diagram.DiagramError as exc:
+            raise RenderError(f"the brand theme could not be read: {exc}") from exc
+
+    options = render_options(spec, out_dir, diagram, theme)
+
+    page = build_page(spec, options, theme_present=theme is not None)
+    problems = check_page(spec, options, page)
+    if problems:
+        joined = "\n".join(f"  - {problem}" for problem in problems)
+        raise SpecError(f"the page does not hold what it needs:\n{joined}")
+
     page_path = out_dir / "options.html"
-    page_path.write_text(build_page(spec, options), encoding="utf-8")
-    print(f"directory: {out_dir}")
-    print(f"page: {page_path}")
-    for option in options:
-        print(f"diagram: {option['svg_path']}")
+    page_path.write_text(page, encoding="utf-8")
+
+    if theme is None:
+        theme_note = "none, so the diagrams carry the default Mermaid style"
+    elif theme[2]:
+        theme_note = (
+            "the Canonical brand theme from the local cache, which may be older "
+            "than the current kit"
+        )
+    else:
+        theme_note = "the Canonical brand theme"
+
+    print(summarise(spec, options, page_path, out_dir, theme_note))
     if open_page:
         open_in_browser(page_path)
     return 0
+
+
+def render_options(
+    spec: dict[str, Any],
+    out_dir: Path,
+    diagram: Any,
+    theme: tuple[str, str, bool] | None,
+) -> list[dict[str, Any]]:
+    """Render the diagram of every option and return the rendered options.
+
+    Every diagram needs a browser of its own. The renders run at the same
+    time, so the page is ready in the time of the slowest diagram.
+    """
+    options = spec["options"]
+    rendered: list[dict[str, Any]] = []
+
+    def render(option: dict[str, Any]) -> dict[str, Any]:
+        files = render_option(spec, option, out_dir, diagram, theme)
+        result = dict(option)
+        result.update(files)
+        return result
+
+    with ThreadPoolExecutor(max_workers=MAX_PARALLEL_RENDERS) as pool:
+        for result in pool.map(render, options):
+            rendered.append(result)
+    return rendered
 
 
 def main(argv: list[str] | None = None) -> int:

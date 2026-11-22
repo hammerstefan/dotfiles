@@ -2,12 +2,18 @@
 """Render an on-brand Canonical Mermaid diagram.
 
 The script takes a Mermaid source file, applies the Canonical diagram brand,
-and writes the diagram source, the rendered SVG, and a live HTML page.
+and writes the diagram source, the rendered SVG, a live HTML page, and a
+picture of the diagram.
 
-The brand theme comes from the private ``canonical/mermaid-brand-kit`` repository.
-The script fetches the generated artifacts with the GitHub CLI at run time. It
-never clones the kit and never installs anything, so the render costs about two
-seconds.
+The brand theme comes from the private ``canonical/mermaid-brand-kit``
+repository. The script fetches the generated artifacts with the GitHub CLI at
+run time. One GraphQL query carries both artifacts, so a run pays for one
+round trip. The script never clones the kit and never installs anything.
+
+The source can come from a file or from standard input, so that one command
+renders the diagram. The picture comes from the final SVG, which shows the
+brand repairs that the render applied. A headless browser turns the SVG into
+a PNG, which costs less time than running Mermaid a second time.
 
 Three things in the upstream artifacts break a naive pipeline. This script
 handles all three:
@@ -69,6 +75,7 @@ DEFAULT_OUT_DIR = Path.home() / "tmp" / "diagram"
 # The artifacts the kit generates. Each one is fetched with the GitHub CLI.
 FRONTMATTER_ARTIFACT = "brand-theme.frontmatter.yaml"
 FLOWCHART_ARTIFACT = "brand-theme.flowchart.mmd"
+BRAND_KIT_ARTIFACTS = (FRONTMATTER_ARTIFACT, FLOWCHART_ARTIFACT)
 
 # Mermaid families this skill renders. Each family is a native surface for the
 # structural roles the brand defines.
@@ -165,13 +172,90 @@ def fetch_artifact(name: str, use_cache: bool = True) -> tuple[str, bool]:
             f"account can read {BRAND_KIT_REPO}, then run the command again."
         ) from exc
 
+    _write_cache(name, text)
+    return text, False
+
+
+def _write_cache(name: str, text: str) -> None:
+    """Keep the artifact for a machine that has no GitHub access."""
+    cached = cache_dir() / name
     try:
         cached.parent.mkdir(parents=True, exist_ok=True)
         cached.write_text(text, encoding="utf-8")
     except OSError:
         # A read-only cache is not a reason to fail the render.
         pass
-    return text, False
+
+
+def fetch_theme() -> tuple[str, str, bool]:
+    """Read both brand artifacts in one request.
+
+    Returns the frontmatter, the flowchart class definitions, and a flag that
+    says whether either of them came from the local cache.
+
+    One GraphQL query carries both artifacts, so a run pays for one round trip
+    to GitHub instead of two. When the query fails, the script falls back to
+    one request per artifact, and then to the cache.
+    """
+    try:
+        texts = _fetch_with_gh_graphql(BRAND_KIT_ARTIFACTS)
+    except DiagramError:
+        frontmatter, frontmatter_cached = fetch_artifact(FRONTMATTER_ARTIFACT)
+        class_defs, class_defs_cached = fetch_artifact(FLOWCHART_ARTIFACT)
+        return (
+            frontmatter,
+            class_defs,
+            frontmatter_cached or class_defs_cached,
+        )
+
+    for name, text in texts.items():
+        _write_cache(name, text)
+    return texts[FRONTMATTER_ARTIFACT], texts[FLOWCHART_ARTIFACT], False
+
+
+def _fetch_with_gh_graphql(names: tuple[str, ...]) -> dict[str, str]:
+    """Read several artifacts through one GitHub GraphQL query."""
+    if shutil.which("gh") is None:
+        raise DiagramError("the GitHub CLI (gh) is not installed")
+
+    owner, repository = BRAND_KIT_REPO.split("/", 1)
+    fields = " ".join(
+        f'a{index}: object(expression:"HEAD:{BRAND_KIT_PATH}/{name}") '
+        "{ ... on Blob { text } }"
+        for index, name in enumerate(names)
+    )
+    query = (
+        f'query {{ repository(owner:"{owner}", name:"{repository}") {{ {fields} }} }}'
+    )
+
+    try:
+        completed = subprocess.run(
+            ["gh", "api", "graphql", "-f", f"query={query}"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError as exc:
+        raise DiagramError(f"cannot run the GitHub CLI: {exc}") from exc
+
+    if completed.returncode != 0:
+        message = (completed.stderr or completed.stdout).strip()
+        raise DiagramError(message or "the GitHub CLI returned an error")
+
+    try:
+        payload = json.loads(completed.stdout)
+    except json.JSONDecodeError as exc:
+        raise DiagramError("the GitHub CLI returned no JSON") from exc
+
+    repository_data = (payload.get("data") or {}).get("repository") or {}
+    texts: dict[str, str] = {}
+    for index, name in enumerate(names):
+        entry = repository_data.get(f"a{index}") or {}
+        text = entry.get("text")
+        if not isinstance(text, str) or not text:
+            raise DiagramError(f"the artifact {name} came back empty")
+        texts[name] = text
+    return texts
 
 
 def _fetch_with_gh(name: str) -> str:
@@ -775,6 +859,112 @@ def render_svg(source_path: Path, output_path: Path) -> None:
         raise DiagramError(f"the Mermaid render failed.\n{message}")
 
 
+# The longest side of the picture, in pixels. A picture costs the reader
+# tokens in proportion to its area, so a huge diagram is scaled down to stay
+# within the budget.
+PNG_MAX_SIDE = 1800
+
+# The scale of a small diagram. It makes the labels readable.
+PNG_SCALE = 2.0
+
+
+def render_png(svg_path: Path, png_path: Path) -> None:
+    """Write a PNG of the rendered SVG.
+
+    The picture comes from the final SVG, so it shows the brand repairs that
+    the render applied. A headless browser turns the SVG into a PNG, which
+    costs less time than running Mermaid a second time.
+    """
+    chrome = find_chrome()
+    if chrome is None:
+        raise DiagramError(
+            "no usable Chrome was found.\n"
+            "Install one with `npx puppeteer browsers install chrome-headless-shell`."
+        )
+
+    page = _scaled_svg(svg_path.read_text(encoding="utf-8"))
+    width, height = _window_size(page)
+
+    with tempfile.TemporaryDirectory() as work:
+        page_path = Path(work) / "diagram.html"
+        page_path.write_text(_picture_document(page), encoding="utf-8")
+        command = [
+            chrome,
+            "--headless",
+            "--disable-gpu",
+            "--no-sandbox",
+            "--hide-scrollbars",
+            "--default-background-color=FFFFFFFF",
+            f"--screenshot={png_path}",
+            f"--window-size={width},{height}",
+            page_path.resolve().as_uri(),
+        ]
+        completed = subprocess.run(command, capture_output=True, text=True, check=False)
+
+    if completed.returncode != 0 or not png_path.is_file():
+        message = (completed.stderr or completed.stdout).strip()
+        raise DiagramError(f"the picture did not render.\n{message}")
+
+
+def _picture_document(svg: str) -> str:
+    """Return the page that the browser turns into a picture.
+
+    The page carries no margin and no padding. The browser would otherwise
+    add the margin of the body, and the picture would cut the diagram off at
+    the edge of the window.
+    """
+    return (
+        '<!doctype html><html><head><meta charset="utf-8"><style>'
+        "html,body{margin:0;padding:0;overflow:hidden;background:#FFFFFF}"
+        "svg{display:block;width:100%;height:100%}"
+        "</style></head><body>" + svg + "</body></html>"
+    )
+
+
+def _scaled_svg(svg: str) -> str:
+    """Return the SVG with its root element stretched to the window.
+
+    The SVG keeps the size that Mermaid gave it. The browser then draws it at
+    that size in a window of its own, so the picture carries a wide empty
+    margin. Stretching the root element fills the window instead.
+    """
+    match = re.search(r"<svg\b[^>]*>", svg)
+    if match is None:
+        return svg
+    tag = match.group(0)
+    if "style=" in tag:
+        stretched = re.sub(r'style="[^"]*"', 'style="width:100%;height:100%"', tag)
+    else:
+        stretched = tag[:-1] + ' style="width:100%;height:100%">'
+    return svg[: match.start()] + stretched + svg[match.end() :]
+
+
+def _window_size(svg: str) -> tuple[int, int]:
+    """Return the size of the picture, in pixels.
+
+    The size follows the viewBox of the SVG. A small diagram is drawn larger
+    so that its labels can be read. A large diagram is drawn smaller so that
+    the picture stays within the token budget of the reader.
+    """
+    match = re.search(r'viewBox="([^"]+)"', svg)
+    if match is None:
+        return 1200, 800
+    parts = match.group(1).split()
+    if len(parts) != 4:
+        return 1200, 800
+    try:
+        width = float(parts[2])
+        height = float(parts[3])
+    except ValueError:
+        return 1200, 800
+    if width <= 0 or height <= 0:
+        return 1200, 800
+
+    longest = max(width, height)
+    scale = min(PNG_SCALE, PNG_MAX_SIDE / longest)
+    return max(1, round(width * scale)), max(1, round(height * scale))
+
+
 # ---------------------------------------------------------------------------
 # Output
 # ---------------------------------------------------------------------------
@@ -843,11 +1033,11 @@ HTML_TEMPLATE = """<!doctype html>
 </head>
 <body>
 <div class="toolbar">
-  <button type="button" id="zoom-out" title="Zoom out">&#8722;</button>
-  <span class="level" id="zoom-level">100%</span>
-  <button type="button" id="zoom-in" title="Zoom in">+</button>
-  <button type="button" id="zoom-fit" title="Fit the diagram to the window">Fit</button>
-  <button type="button" id="zoom-reset" title="Reset the zoom to 100%">Reset</button>
+  <button type="button" id="zoom-out" title="Zoom out" aria-label="Zoom out">&#8722;</button>
+  <span class="level" id="zoom-level" role="status" aria-live="polite">100%</span>
+  <button type="button" id="zoom-in" title="Zoom in" aria-label="Zoom in">+</button>
+  <button type="button" id="zoom-fit" title="Fit the diagram to the window" aria-label="Fit the diagram to the window">Fit</button>
+  <button type="button" id="zoom-reset" title="Reset the zoom to 100%" aria-label="Reset the zoom to 100%">Reset</button>
   <span class="hint">Drag to pan. Ctrl and scroll to zoom.</span>
 </div>
 <div class="viewport" id="viewport">
@@ -1090,13 +1280,13 @@ def run(
     out_dir: Path,
     write_html_page: bool,
     keep_source: bool,
+    write_picture: bool = True,
 ) -> dict[str, Any]:
     """Render one diagram and write the output files."""
     body = source_file.read_text(encoding="utf-8")
     family = detect_family(body)
 
-    frontmatter_artifact, frontmatter_cached = fetch_artifact(FRONTMATTER_ARTIFACT)
-    class_defs_artifact, class_defs_cached = fetch_artifact(FLOWCHART_ARTIFACT)
+    frontmatter_artifact, class_defs_artifact, theme_cached = fetch_theme()
 
     frontmatter = extract_frontmatter(frontmatter_artifact)
     class_defs = flowchart_class_defs(class_defs_artifact)
@@ -1110,6 +1300,7 @@ def run(
     source_path = out_dir / f"{name}.mmd"
     svg_path = out_dir / f"{name}.svg"
     html_path = out_dir / f"{name}.html"
+    png_path = out_dir / f"{name}.png"
 
     source_path.write_text(branded, encoding="utf-8")
 
@@ -1134,6 +1325,16 @@ def run(
     if write_html_page:
         write_html(html_path, branded, name)
 
+    picture_written = False
+    if write_picture:
+        try:
+            render_png(svg_path, png_path)
+            picture_written = True
+        except DiagramError:
+            # The picture serves the layout check. The SVG and the page are the
+            # artefacts, so a missing picture is a note and not a failure.
+            png_path.unlink(missing_ok=True)
+
     if not keep_source:
         source_path.unlink(missing_ok=True)
 
@@ -1143,8 +1344,9 @@ def run(
             "svg": str(svg_path),
             "html": str(html_path) if write_html_page else None,
             "source": str(source_path) if keep_source else None,
+            "png": str(png_path) if picture_written else None,
         },
-        "cached_theme": frontmatter_cached or class_defs_cached,
+        "cached_theme": theme_cached,
     }
 
 
@@ -1156,7 +1358,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "source",
         type=Path,
+        nargs="?",
         help="the Mermaid source file to render",
+    )
+    parser.add_argument(
+        "--stdin",
+        action="store_true",
+        help="read the Mermaid source from standard input",
     )
     parser.add_argument(
         "--name",
@@ -1180,26 +1388,29 @@ def main(argv: list[str] | None = None) -> int:
         help="do not keep the branded Mermaid source file",
     )
     parser.add_argument(
+        "--no-png",
+        action="store_true",
+        help="do not write the PNG of the rendered diagram",
+    )
+    parser.add_argument(
         "--json",
         action="store_true",
         help="print the result as JSON",
     )
     args = parser.parse_args(argv)
 
-    if not args.source.is_file():
+    if args.stdin and args.source is not None:
+        print("error: give a source file or --stdin, not both", file=sys.stderr)
+        return 2
+    if not args.stdin and args.source is None:
+        print("error: give a source file or --stdin", file=sys.stderr)
+        return 2
+    if args.source is not None and not args.source.is_file():
         print(f"error: {args.source} is not a file", file=sys.stderr)
         return 2
 
-    name = args.name or args.source.stem
-
     try:
-        result = run(
-            args.source,
-            name,
-            args.out_dir,
-            not args.no_html,
-            not args.no_source,
-        )
+        result = _render(args)
     except DiagramError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -1217,7 +1428,43 @@ def main(argv: list[str] | None = None) -> int:
     for kind, path in result["files"].items():
         if path:
             print(f"{kind}: {path}")
+    if not result["files"]["png"]:
+        print(
+            "note: no picture was written. Render one with "
+            "`mmdc --input <source>.mmd --output <source>.png "
+            "--backgroundColor white`."
+        )
     return 0
+
+
+def _render(args: argparse.Namespace) -> dict[str, Any]:
+    """Render the source from a file or from standard input."""
+    if args.stdin:
+        text = sys.stdin.read()
+        if not text.strip():
+            raise DiagramError("standard input holds no Mermaid source")
+        name = args.name or "diagram"
+        with tempfile.TemporaryDirectory() as work:
+            source_file = Path(work) / "source.mmd"
+            source_file.write_text(text, encoding="utf-8")
+            return run(
+                source_file,
+                name,
+                args.out_dir,
+                not args.no_html,
+                not args.no_source,
+                not args.no_png,
+            )
+
+    name = args.name or args.source.stem
+    return run(
+        args.source,
+        name,
+        args.out_dir,
+        not args.no_html,
+        not args.no_source,
+        not args.no_png,
+    )
 
 
 if __name__ == "__main__":

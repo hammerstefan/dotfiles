@@ -4,16 +4,15 @@
     {
       "id": 1,
       "prompt": "Draw a diagram of how a user signs in: the browser posts to the auth service, the auth service checks the credentials store, and returns a token to the browser.",
-      "expected_output": "The agent chooses the flowchart family, writes a Mermaid source with the three stated elements and the two stated arrows, applies the leaf role to each node, renders it with the script, reads the rendered PNG, and reports the SVG and HTML paths.",
-      "files": [],
+      "expected_output": "The agent chooses the flowchart family, writes a Mermaid source with the three stated elements and the two stated arrows, applies the leaf role to each node, renders it with the script, reads the rendered PNG, and reports the SVG and HTML paths.",      "files": [],
       "expectations": [
-        "The agent checks that python3, mmdc, and gh auth status all work before it starts.",
+        "The agent does not run a tool check before the render, because the script names the tool that is missing.",
         "The agent chooses flowchart because the content describes steps and a flow, and it says why.",
         "The source contains exactly the three elements the prompt names and no extra element.",
         "The source contains exactly the two arrows the prompt names, and no invented arrow.",
         "Every node carries the leaf role, and no node carries the highlight role.",
         "The agent runs scripts/diagram.py with a name, and the output goes to the ~/tmp/diagram directory.",
-        "The agent renders a PNG under the output directory and reads it before it reports the result.",
+        "The script writes the PNG under the output directory, and the agent reads that PNG before it reports the result.",
         "The agent reports the paths of the SVG and the HTML file, and names the family it used."
       ]
     },
