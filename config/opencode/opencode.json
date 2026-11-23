@@ -25,36 +25,39 @@
       "models": {
         "deepseek-v4-pro": {
           "modelID": "deepseek-v4-pro",
-          "name": "DeepSeek V4 Pro",
-          "disabled": true,
+          "name": "DeepSeek V4 Pro (OpenPaths)",
           "family": "deepseek",
           "type": "chat",
           "releaseDate": "2026-08-13",
+          "compatibility": {
+            "maxTokensField": "max_tokens"
+          },
           "capabilities": {
             "tools": true,
-            "input": ["text"],
+            "input": ["text", "image"],
             "output": ["text"],
             "temperature": true,
             "reasoning": {
               "supported": true,
-              "toggle": true,
               "effort": ["low", "high", "max"]
             }
           },
           "limit": { "context": 1048576, "output": 393216 },
           "cost": {
-            "input": 0.66,
-            "output": 1.98,
-            "cache": { "read": 0.022 }
+            "input": 0.14,
+            "output": 0.28,
+            "cache": { "read": 0.14 }
           }
         },
         "deepseek-v4-flash": {
           "modelID": "deepseek-v4-flash",
-          "name": "DeepSeek V4 Flash",
-          "disabled": true,
+          "name": "DeepSeek V4 Flash (OpenPaths)",
           "family": "deepseek",
           "type": "chat",
           "releaseDate": "2026-10-17",
+          "compatibility": {
+            "maxTokensField": "max_tokens"
+          },
           "capabilities": {
             "tools": true,
             "input": ["text", "image"],
@@ -62,23 +65,25 @@
             "temperature": true,
             "reasoning": {
               "supported": true,
-              "toggle": true,
               "effort": ["low", "high", "max"]
             }
           },
           "limit": { "context": 1048576, "output": 393216 },
           "cost": {
-            "input": 0.15,
-            "output": 0.6,
-            "cache": { "read": 0.003 }
+            "input": 0.14,
+            "output": 0.28,
+            "cache": { "read": 0.14 }
           }
         },
         "deepseek-v4.1-flash": {
-          "modelID": "seedream/deepseek-v4.1-flash",
-          "name": "DeepSeek V4.1 Flash (Seedream)",
+          "modelID": "deepseek-v4.1-flash",
+          "name": "DeepSeek V4.1 Flash (OpenPaths)",
           "family": "deepseek",
           "type": "chat",
           "releaseDate": "2026-10-17",
+          "compatibility": {
+            "maxTokensField": "max_tokens"
+          },
           "capabilities": {
             "tools": true,
             "input": ["text", "image"],
@@ -89,11 +94,11 @@
               "effort": ["low", "high", "max"]
             }
           },
-          "limit": { "context": 1000000, "output": 384000 },
+          "limit": { "context": 1048576, "output": 393216 },
           "cost": {
-            "input": 0.15,
-            "output": 0.6,
-            "cache": { "read": 0.003 }
+            "input": 0.14,
+            "output": 0.28,
+            "cache": { "read": 0.14 }
           }
         },
         "gpt-6.1-terra": {
@@ -148,6 +153,9 @@
           "family": "glm",
           "type": "chat",
           "releaseDate": "2026-08-26",
+          "compatibility": {
+            "maxTokensField": "max_tokens"
+          },
           "capabilities": {
             "tools": true,
             "input": ["text", "image"],
