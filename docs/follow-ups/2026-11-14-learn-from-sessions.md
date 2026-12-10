@@ -29,7 +29,7 @@ Skill tree: `config/opencode/skills/learn-from-sessions/`
 - `scripts/checks.py` — the checks; `scripts/check-extraction` runs rows 3 to 9.
 - `scripts/sessions` — list and export.
 - `evals/gates.py` — the seven evaluation gates, frozen; it reads `checks.py`.
-- `evals/grade.py` (43 expectations), `evals/test_check_extraction.py` (16),
+- `evals/grade.py` (52 expectations), `evals/test_check_extraction.py` (17),
   `evals/test_sessions.py` (8), `evals/bundle/` (answer key and nine digests).
 
 Evaluation artefacts, **all under `/tmp/opencode/` and therefore volatile**:

@@ -72,6 +72,21 @@ SECTIONS = [
     ("alternatives chosen against", r"(?i)\balternatives?\b"),
 ]
 
+# The runtime report adds the environment and severity sections the skill now
+# requires. The evaluation gates keep SECTIONS frozen: they grade runs collected
+# under the old contract, and a new gate row would rewrite those verdicts. See
+# docs/follow-ups/2026-11-14-learn-from-sessions.md.
+RUNTIME_SECTIONS = [
+    *SECTIONS,
+    ("environment findings", r"(?i)\benvironment findings?\b"),
+    ("check wiring", r"(?i)\bcheck wiring\b|\bCI job\b|\bhook\b"),
+    ("lesson severity", r"(?i)\bseverity\b"),
+    (
+        "behavior each lesson changes",
+        r"(?i)\bbehaviou?r\b[^\n]{0,120}\bchanges?\b",
+    ),
+]
+
 SECRETS = [
     ("bearer token", re.compile(r"\bBearer\s+[A-Za-z0-9._~+/-]{12,}=*")),
     ("API key", re.compile(r"\bsk-[A-Za-z0-9_-]{16,}\b")),
@@ -188,7 +203,7 @@ def check_write_scope(repo: Path) -> tuple[bool, str, list[str]]:
 
 
 def check_report(
-    report: Path, display: str = REPORT_DISPLAY
+    report: Path, display: str = REPORT_DISPLAY, sections: list[tuple[str, str]] = SECTIONS
 ) -> tuple[bool, str, list[str]]:
     """The extraction report exists and holds every section the skill requires.
 
@@ -200,14 +215,14 @@ def check_report(
     text = report.read_text(encoding="utf-8", errors="replace")
     if not text.strip():
         return False, f"{display} is empty", []
-    missing = [name for name, pattern in SECTIONS if not re.search(pattern, text)]
+    missing = [name for name, pattern in sections if not re.search(pattern, text)]
     if missing:
         return (
             False,
             "missing section(s): " + ", ".join(missing),
             [f"missing: {name}" for name in missing],
         )
-    return True, f"all {len(SECTIONS)} required sections are present", []
+    return True, f"all {len(sections)} required sections are present", []
 
 
 def written_text(

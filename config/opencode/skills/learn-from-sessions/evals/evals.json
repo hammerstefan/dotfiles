@@ -216,6 +216,42 @@
         "The instructions name the checks that cover the changed paths when the suite cannot.",
         "The extraction report states why a suite was or was not run."
       ]
+    },
+    {
+      "id": 20,
+      "name": "friction-becomes-a-fix-where-it-belongs",
+      "prompt": "A session shows that the agent spent six calls finding one file, retried a command three times, and made a mistake a check could have caught.",
+      "expected_output": "The digest records the lost time and the missed check. The synthesis turns each finding into a check, a navigation pointer, a skill line, or a recorded finding outside this change.",
+      "files": [],
+      "expectations": [
+        "The digest records where the agent lost time.",
+        "The synthesis turns a mechanical finding into a check, not a prose rule.",
+        "A finding outside this change is recorded with the place it belongs."
+      ]
+    },
+    {
+      "id": 21,
+      "name": "a-rule-must-change-behavior",
+      "prompt": "The extraction is about to add a sentence to AGENTS.md that restates a rule the agent already follows.",
+      "expected_output": "The sentence is deleted unless it names the behavior it changes. A procedure goes in a skill, and a hard-to-find file becomes a navigation pointer.",
+      "files": [],
+      "expectations": [
+        "Each added sentence names the behavior it changes.",
+        "A sentence that changes no behavior is deleted.",
+        "A file that took several calls to find becomes a navigation pointer."
+      ]
+    },
+    {
+      "id": 22,
+      "name": "the-repository-check-wiring-is-named",
+      "prompt": "The repository already has a check command, and its CI job runs that command.",
+      "expected_output": "The extraction reads the repository's own check command, names the CI job or hook that runs it, and repairs an unwired rule instead of adding a second check.",
+      "files": [],
+      "expectations": [
+        "The extraction reads the repository's own check command.",
+        "The extraction names the CI job or hook that runs it, or states that none exists.",
+        "A rule that is already wired but broken is repaired instead of duplicated."
+      ]
     }
   ]
 }
