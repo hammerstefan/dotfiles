@@ -65,6 +65,15 @@ what you checked. It commits nothing. Its caller commits.
    an update to an existing skill, an `AGENTS.md` or `GLOSSARY.md` line, or
    nothing.
 
+   The digests also hold friction. They show where the agent lost time, what it
+   could not reach, a call it retried, and a mistake a check could have caught.
+   For each finding, decide where the change belongs. A check script under
+   `scripts/` holds a mechanical rule. A navigation pointer names a file that
+   the agent hunted for. A skill or `.kb/` line holds the rest. Record a finding
+   whose change is outside this repository in the extraction report, with the
+   reason and the place it belongs. A finding that needs a check and gets a
+   prose rule is not done.
+
 4. **Check every claim** before you write it. Run every example before you write
    it and show its output. Name the version and the subcommand behind every
    claim. Record the command and its result in the extraction report.
@@ -85,7 +94,11 @@ what you checked. It commits nothing. Its caller commits.
    the global config. A lesson from one project is not a rule for every project.
    Put a check script under the repository's `scripts/` directory. Update
    `AGENTS.md` or `GLOSSARY.md` only where the lesson is guidance rather than
-   procedure.
+   procedure. A line in `AGENTS.md` must change what a session does. A
+   procedure belongs in a skill. For each sentence you add, name the behavior it
+   changes. If the answer is none, delete it. A file that took several calls to
+   find becomes a navigation pointer in the skill or `AGENTS.md` that needs it,
+   not a prose explanation.
 
    A rename touches the skill ID, the frontmatter name, the heading, `AGENTS.md`
    and the trigger phrases. Update every one.
@@ -104,6 +117,13 @@ what you checked. It commits nothing. Its caller commits.
    every changed file, before and after your change. Put both counts in the
    extraction report, and add no new finding. Run the banned-word grep over
    every changed file.
+
+   Before you write a check, read the repository's own check command. It is in
+   `AGENTS.md`, the CI configuration or the package scripts. Read the CI job or
+   hook that runs it. When the rule already lives there and the check does not
+   run or fails, correct that check. Do not add a second one. When the
+   repository has no CI job or hook, record it in the extraction report as an
+   environment finding. Do not add CI configuration to this change.
 
    Prove each check fails on a planted defect before you trust its pass. A check
    that cannot fail proves nothing. A step with one right answer and no
@@ -148,6 +168,11 @@ read. It holds:
 - the Checked section: one line per claim with the command, the version and the
   result.
 - the claims you did not check.
+- the environment findings: each friction the sessions showed, the correction,
+  and each finding left outside this change with the place it belongs.
+- the repository's check wiring: the CI job or hook that runs its check
+  command, or "none".
+- each lesson, ordered by severity, with the behavior it changes.
 - the linter counts before and after.
 - each hard finding that remains, named with its justification.
 - the evals you ran and the ones you did not, with the reason.

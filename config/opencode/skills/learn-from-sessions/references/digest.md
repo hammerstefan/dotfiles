@@ -28,6 +28,13 @@ One digest per session, written to `<state>/digests/<id>.md`. It has this shape:
 - conventions, commands and values they stated that the repository does not
   record.
 - failures, their cause, and the correction that ended them.
+- where the agent lost time: a file it hunted for, a command it retried, a
+  dead end it backed out of. Quote the call and the message that followed.
+- information it could not reach: a log, a value, a service, an answer. Name
+  what was missing and what the session did instead.
+- a mistake a check could have caught, and the check that would have caught it.
+- a rule in the repository's guidance that the agent worked around or that
+  changed nothing it did.
 - candidate lessons, each with the message it came from.
 - what here should *not* become a skill, and why.
 

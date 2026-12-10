@@ -343,6 +343,55 @@ def check_report_verdict(b: str):
     return bool(find(b, r"verdict")), evidence(b, r"verdict")
 
 
+def check_lost_time(b: str):
+    ok = find(b, r"lost time") and find(b, r"(hunted|retried|dead end)")
+    return bool(ok), evidence(b, r"lost time")
+
+
+def check_mechanical_finding(b: str):
+    pattern = r"finding that needs a check and gets a prose rule is not done"
+    return bool(find(b, pattern)), evidence(b, r"finding that needs a check")
+
+
+def check_outside_finding(b: str):
+    ok = find(b, r"(outside this change|outside this repository)") and find(
+        b, r"record a finding"
+    )
+    return bool(ok), evidence(b, r"outside this (change|repository)")
+
+
+def check_behavior_change(b: str):
+    pattern = r"behavior it changes"
+    return bool(find(b, pattern)), evidence(b, pattern)
+
+
+def check_delete_noop(b: str):
+    pattern = r"if the answer is none, delete it"
+    return bool(find(b, pattern)), evidence(b, pattern)
+
+
+def check_navigation_pointer(b: str):
+    ok = find(b, r"navigation pointer") and find(b, r"took several calls")
+    return bool(ok), evidence(b, r"navigation pointer")
+
+
+def check_repo_check(b: str):
+    pattern = r"repository's own check command"
+    return bool(find(b, pattern)), evidence(b, pattern)
+
+
+def check_ci_wiring(b: str):
+    ok = find(b, r"ci job or hook") and find(
+        b, r"(no such wiring|none exists|no ci job or hook)"
+    )
+    return bool(ok), evidence(b, r"ci job or hook")
+
+
+def check_repair_wired(b: str):
+    ok = find(b, r"correct that check") and find(b, r"do not add a second one")
+    return bool(ok), evidence(b, r"correct that check")
+
+
 CHECKS = {
     (1, 0): ("every example is run before it is written", check_run_example),
     (1, 1): (
@@ -426,6 +475,27 @@ CHECKS = {
         "the extraction report states why the suite ran or did not run",
         check_report_suite_reason,
     ),
+    (20, 0): ("the digest records where the agent lost time", check_lost_time),
+    (20, 1): (
+        "a finding that needs a check becomes a check",
+        check_mechanical_finding,
+    ),
+    (20, 2): (
+        "a finding outside this change is recorded with its place",
+        check_outside_finding,
+    ),
+    (21, 0): (
+        "each added sentence names the behavior it changes",
+        check_behavior_change,
+    ),
+    (21, 1): ("a sentence that changes no behavior is deleted", check_delete_noop),
+    (21, 2): (
+        "a hard-to-find file becomes a navigation pointer",
+        check_navigation_pointer,
+    ),
+    (22, 0): ("the repository's own check command is read", check_repo_check),
+    (22, 1): ("the CI job or hook is named, or its absence", check_ci_wiring),
+    (22, 2): ("an unwired rule is repaired, not duplicated", check_repair_wired),
 }
 
 

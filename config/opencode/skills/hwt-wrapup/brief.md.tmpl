@@ -42,6 +42,10 @@ The fail-safe reading, in order:
 
 - Work only in this checkout, on {{WRAPUP_BRANCH}}. Commit there. Never commit
   to {{SOURCE_BRANCH}} or any other branch.
+- Read the repository's `AGENTS.md` before the push. It names the check
+  command and the style commands for a body written outside the tree. It also
+  names the issue and merge rules, or points to the file that does. When it is
+  absent, read the CI configuration and the package scripts instead.
 - Commit one concern per commit, from the concern map in the extraction report:
   skills, then guidance, then glossary.
 - Never merge the pull request and never force-push, unless the person chose
@@ -94,6 +98,15 @@ The fail-safe reading, in order:
    the extraction is not ready: correct what it names, then run it again. Open
    no pull request until it exits 0.
 
+   Then read the repository's `AGENTS.md` and the files it points to. Run the
+   check command they name over this branch. When they name style commands for
+   Markdown written outside the tree, run them on this body before you post it.
+   When they name an issue rule, read the open issues and name a matching one
+   in the body. Record each result in the body. A non-zero exit from either
+   check blocks the pull request: correct what it names, then run it again. When
+   they name no check command, say so in the body and in the report: a
+   repository with no check is a finding.
+
    ```sh
    git push -u origin {{WRAPUP_BRANCH}}
    gh pr create --base {{DEFAULT_BRANCH}} --head {{WRAPUP_BRANCH}} \
@@ -101,11 +114,14 @@ The fail-safe reading, in order:
    ```
 
    The body states what each skill is for and what evidence produced it. It
-   names the sessions read and the ones not read, with the reason. It gives
-   every alternative chosen against. It holds the report's "Checked" section
-   verbatim, the linter counts, the scripts and evals run or not run, and the
-   self-review verdict with its evidence. Record the pull request with
-   `trail_add` as soon as it exists.
+   lists the lessons by severity, each with the behavior it changes. It names
+   the sessions read and the ones not read, with the reason. It gives every
+   alternative chosen against. It holds the report's "Checked" section
+   verbatim, the linter counts, the style check results, and the scripts and
+   evals run or not run. It also holds the repository check command with its
+   result, the self-review verdict with its evidence, and each environment
+   finding with where it went.
+   Record the pull request with `trail_add` as soon as it exists.
 
 4. **Retain the lessons in memory** with `hindsight_ingest_document`, one
    document per lesson cluster from the report: the decision or convention, why,
@@ -185,6 +201,10 @@ The fail-safe reading, in order:
 
    Run the check again. A check that still fails: merge nothing and report it.
 
+   Run the repository's own check command again after the replay, and the style
+   commands on the body if you edit it. A repository check that fails: merge
+   nothing and report it.
+
    Push the rebased branch with a lease on the head the remote holds. A push
    that lost a race then fails instead of overwriting the other commit:
 
@@ -194,14 +214,15 @@ The fail-safe reading, in order:
      origin {{WRAPUP_BRANCH}}
    ```
 
-   Then merge it the way this repository merges. A merge commit when the base
-   branch's history holds merge commits, a rebase when it does not:
+   Read the head this checkout holds, and pass it to the merge so a head that
+   moved is refused:
 
    ```sh
+   head=$(git -C {{CHECKOUT}} rev-parse HEAD)
    if git -C {{CHECKOUT}} log --merges --oneline -1 origin/{{DEFAULT_BRANCH}} | grep -q .; then
-     gh pr merge --repo {{REPO}} {{WRAPUP_BRANCH}} --merge
+     gh pr merge --repo {{REPO}} {{WRAPUP_BRANCH}} --merge --match-head-commit "$head"
    else
-     gh pr merge --repo {{REPO}} {{WRAPUP_BRANCH}} --rebase
+     gh pr merge --repo {{REPO}} {{WRAPUP_BRANCH}} --rebase --match-head-commit "$head"
    fi
    ```
 
@@ -220,15 +241,20 @@ The fail-safe reading, in order:
 
 9. **Report**:
    - the pull request's URL.
-   - each lesson and where it is written.
+   - each lesson and where it is written, ordered by severity, with the
+     behavior it changes.
    - the sessions read, and any you did not.
    - the claims checked and the ones you did not.
-   - the linter counts and the evals you ran.
+   - the linter counts, the evals you ran, the style checks, and the
+     repository's check command with its result.
+   - the environment findings and where each one went, including the ones left
+     for the person.
    - any copy you corrected outside this repository.
    - whether the source worktree was closed, kept, or refused, and why.
    - whether the pull request was merged, and the merge commit when it was.
 
    Before the report, call `todowrite` once with every item still remaining.
    That list holds work only the person can finish. It holds a step you could
-   not run, a check you did not run, and a decision still open. Mark each item
-   `pending`, and pass an empty list when nothing remains.
+   not run, a check you did not run, and a decision still open. It also holds
+   each environment finding left for the person. Mark each item `pending`, and
+   pass an empty list when nothing remains.

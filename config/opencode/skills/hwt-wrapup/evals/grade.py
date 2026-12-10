@@ -204,6 +204,58 @@ def check_no_admin_no_delete(b: str, s: str):
     return bool(ok), evidence(b, r"never pass `--admin`")
 
 
+def check_reads_agents(b: str, s: str):
+    ok = find(b, r"read the repository's `agents\.md`") and find(
+        b, r"before the push"
+    )
+    return bool(ok), evidence(b, r"agents\.md")
+
+
+def check_repo_check(b: str, s: str):
+    ok = find(b, r"check command (it|they) names?") and find(b, r"before the push")
+    return bool(ok), evidence(b, r"check command (it|they) names?")
+
+
+def check_body_style(b: str, s: str):
+    ok = find(b, r"style commands?") and find(b, r"\bbody\b")
+    return bool(ok), evidence(b, r"style commands?")
+
+
+def check_open_issue(b: str, s: str):
+    ok = find(b, r"open issues") and find(b, r"matching one in the body")
+    return bool(ok), evidence(b, r"open issues")
+
+
+def check_report_check_result(b: str, s: str):
+    pattern = r"check command with its result"
+    return bool(find(b, pattern)), evidence(b, pattern)
+
+
+def check_match_head(b: str, s: str):
+    pattern = r"--match-head-commit"
+    return bool(find(b, pattern)), evidence(b, pattern)
+
+
+def check_rerun_after_replay(b: str, s: str):
+    pattern = r"check command again after the replay"
+    return bool(find(b, pattern)), evidence(b, pattern)
+
+
+def check_severity_order(b: str, s: str):
+    pattern = r"ordered by severity"
+    return bool(find(b, pattern)), evidence(b, pattern)
+
+
+def check_behavior_change(b: str, s: str):
+    pattern = r"behavior it changes"
+    return bool(find(b, pattern)), evidence(b, pattern)
+
+
+def check_environment_findings(b: str, s: str):
+    ok = find(b, r"environment findings") and find(b, r"where each one went")
+    return bool(ok), evidence(b, r"environment findings")
+
+
 CHECKS = {
     (1, 0): ("the brief names learn-from-sessions", check_names_skill),
     (1, 1): ("the skill is loaded before anything is written", check_loaded_before),
@@ -232,6 +284,19 @@ CHECKS = {
     (8, 3): ("both are closed after the merge", check_closes_after_merge),
     (8, 4): ("a conflict leaves the pull request open", check_conflict_leaves_pr_open),
     (8, 5): ("no --admin and no --delete-branch", check_no_admin_no_delete),
+    (9, 0): ("the brief reads the repository's AGENTS.md", check_reads_agents),
+    (9, 1): ("the repository check command runs before the push", check_repo_check),
+    (9, 2): ("the body style command runs on the body", check_body_style),
+    (9, 3): ("the open issues are checked and a match is named", check_open_issue),
+    (9, 4): ("the report names the check command and result", check_report_check_result),
+    (10, 0): ("the merge pins the head it read", check_match_head),
+    (10, 1): ("the check reruns after the replay", check_rerun_after_replay),
+    (11, 0): ("the lessons are ordered by severity", check_severity_order),
+    (11, 1): ("each lesson names the behavior it changes", check_behavior_change),
+    (11, 2): (
+        "the environment findings name where each one went",
+        check_environment_findings,
+    ),
 }
 
 

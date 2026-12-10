@@ -80,6 +80,18 @@ Not read: none of the two sessions was skipped.
 
 None.
 
+## Environment findings
+
+None.
+
+## Check wiring
+
+No CI job or hook runs the check command.
+
+## Lesson severity and behavior
+
+Each lesson names its severity and the behavior it changes.
+
 ## Alternatives chosen against
 
 - Nothing needed a decision.
@@ -196,6 +208,22 @@ def test_report_fails_when_a_required_section_is_missing(repo: Path) -> None:
     assert not row["passed"]
     assert row["detail"] == "missing section(s): concern map"
     assert row["findings"] == ["missing: concern map"]
+
+
+def test_report_fails_when_a_new_runtime_section_is_missing(repo: Path) -> None:
+    report = repo.parent / "state" / "extraction.md"
+    report.write_text(
+        report.read_text(encoding="utf-8").replace(
+            "## Environment findings", "## Findings"
+        ),
+        encoding="utf-8",
+    )
+    proc = run_check(repo, "--digests", str(repo.parent / "digests"), "--json")
+    assert proc.returncode == 1
+    row = rows(proc)["4 extraction report"]
+    assert not row["passed"]
+    assert row["detail"] == "missing section(s): environment findings"
+    assert row["findings"] == ["missing: environment findings"]
 
 
 def test_secret_check_fails_on_a_credential_in_a_written_file(repo: Path) -> None:
