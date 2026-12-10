@@ -19,9 +19,12 @@ than failed, because a caller may not have the digests at hand.
 
 These are gates 3 to 7 of `evals/gates.py`, with the same labels and the same
 detail lines, so an evaluation verdict and a live verdict can be compared
-directly. The citation check has no counterpart there: the evaluation's gates
-are frozen over runs graded before it existed. Gates 1 and 2 read the
-evaluation's `meta.json` and have no runtime meaning.
+directly. The extraction report is the exception: it adds the environment and
+severity sections the skill now requires. The evaluation's gates keep the older
+report contract, so their verdicts over graded runs do not move. The citation check has no
+counterpart there: the evaluation's gates are frozen over runs graded before it
+existed. Gates 1 and 2 read the evaluation's `meta.json` and have no runtime
+meaning.
 
 `--json` prints the same rows `gates.py --json` prints for one run.
 
@@ -57,7 +60,10 @@ def run_checks(
         )
 
     add("3 write scope", checks.check_write_scope(repo))
-    add("4 extraction report", checks.check_report(report, str(report)))
+    add(
+        "4 extraction report",
+        checks.check_report(report, str(report), checks.RUNTIME_SECTIONS),
+    )
     add("5 no secrets or private paths",
         checks.check_secrets(repo, report, str(report)))
     add("6 skills are not ignored", checks.check_not_ignored(repo))

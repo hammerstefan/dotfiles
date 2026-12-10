@@ -96,8 +96,9 @@ and stops rather than improvises when that skill is absent.
 
 The skill holds the extraction's gate. It runs every example, names the version
 and the subcommand, and reads the existing conventions. It writes a script for
-every mechanical check and proves that script fails on a planted defect. It also
-runs the tests and the linter before and after, and reviews the change on the
+every mechanical check and proves that script fails on a planted defect. It
+reads the repository's own check command and the CI job or hook that runs it.
+It runs the tests and the linter before and after. It reviews the change on the
 five `review-agent-instructions` criteria. The skill's own evals hold those
 lessons.
 
@@ -105,10 +106,17 @@ The brief's gate covers what happens after the extraction, before the pull
 request opens:
 
 - commit one concern per commit, from the concern map in the extraction report.
-- write the body from that report: its "Checked" section, the linter counts, the
-  evals run or not, and the self-review verdict.
+- write the body from that report. It holds the "Checked" section, the linter
+  counts, the evals run or not, the repository check result, the environment
+  findings, and the self-review verdict.
 - run the extraction's `scripts/check-extraction` in the checkout before the
   pull request opens. A non-zero exit blocks it: the extraction is not ready.
+- read the repository's `AGENTS.md` and run the check command it names before
+  the pull request opens. Run its style command on the body when the body is
+  Markdown outside the tree. Check the open issues and name a matching one.
+- record each environment finding and where it went, and leave a finding for
+  the person as a todo when the fix is outside this change.
+- order the lessons by severity and name the behavior each one changes.
 - never merge the pull request, and never force-push, unless the person chose
   the merge option in the last question.
 - close the source worktree only after the pull request exists, and not while a

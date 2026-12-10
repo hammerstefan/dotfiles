@@ -101,6 +101,43 @@
         "The brief leaves the pull request open and unmerged when the rebase conflicts.",
         "The brief never passes --admin and never passes --delete-branch."
       ]
+    },
+    {
+      "id": 9,
+      "name": "the-repository-gate-runs-before-the-push",
+      "prompt": "The wrapup branch changes Markdown in a repository whose AGENTS.md names a check command, a style command for Markdown written outside the tree, and an issue rule.",
+      "expected_output": "The brief reads AGENTS.md, runs the check command, runs the style command on the pull request body, names a matching open issue, and reports each result.",
+      "files": [],
+      "expectations": [
+        "The brief reads the repository's AGENTS.md before the push.",
+        "The check command the repository names runs before the push.",
+        "The style command runs on the pull request body.",
+        "The open issues are checked and a matching one is named in the body.",
+        "The report names the check command and its result."
+      ]
+    },
+    {
+      "id": 10,
+      "name": "the-merge-pins-the-head-and-reruns-the-gate",
+      "prompt": "The person chose the option that rebases the pull request, merges it, and closes both.",
+      "expected_output": "The brief reruns the repository's check after the replay, and passes the head it read to the merge.",
+      "files": [],
+      "expectations": [
+        "The merge passes --match-head-commit with the head it read.",
+        "The repository's check command runs again after the replay."
+      ]
+    },
+    {
+      "id": 11,
+      "name": "lessons-are-ordered-and-name-their-behavior",
+      "prompt": "The reflection session writes the pull request body and the final report.",
+      "expected_output": "The lessons are ordered by severity, each names the behavior it changes, and the environment findings name where each one went.",
+      "files": [],
+      "expectations": [
+        "The lessons are ordered by severity.",
+        "Each lesson names the behavior it changes.",
+        "The environment findings are reported with where each one went."
+      ]
     }
   ]
 }
