@@ -9,6 +9,10 @@
     [
       "zai-coding-plan/glm-5.3-flash",
       "opencode-go/glm-5.3-flash"
+    ],
+    [
+      "zai-coding-plan/glm-5.4#low",
+      "opencode-go/glm-5.3#low"
     ]
   ],
   "cooldownMinutes": 30,

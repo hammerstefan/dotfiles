@@ -38,6 +38,15 @@ next one; `cascade: false` keeps each chain isolated. The chain file is read fro
 `OPENCODE_CONFIG_DIR`, so the tests point that at a temporary directory and
 never touch the installed configuration.
 
+A chain link may name a variant (`provider/model#variant`). The link the
+session fails over to decides the variant the session then runs at. Two links
+that differ only by variant are two links, so a chain can fall back from one
+effort level to another. The model list says which variants a model publishes:
+a link whose model does not publish the variant is skipped, and a link whose
+model publishes no variant at all is served at the provider default, with the
+dropped variant recorded in the switch log. Availability and cooldowns belong
+to the model, not to one of its variants.
+
 `soft_compact.test.js` covers the server plugin in `plugins/soft-compact/`. The
 plugin arms a session for a soft compaction: it measures the context, asks the
 agent to wrap up, waits for it to stop, compacts the session with the summary

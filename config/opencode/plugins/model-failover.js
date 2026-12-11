@@ -52,8 +52,18 @@
 // - Chains form one ordered route by default (`cascade: true`): `A->B`, `C->D`,
 //   `E->F->G` is tried as `A->B->C->D->E->F->G`, so a chain with no healthy link
 //   left continues into the next one. `cascade: false` keeps each chain isolated.
+// - A link may name a variant (`provider/model#variant`). The variant of the
+//   link the session fails over to is the variant the session then runs at. Two
+//   links that differ only by variant are two links, so a chain can fall back
+//   from one effort level to another. A link whose model does not publish the
+//   variant is served at the provider default instead, and the switch log
+//   records the dropped variant.
 // - A session may switch at most one step per link on its route. The budget
 //   resets on the next prompt, so a recovered plan is retried next turn.
+// - The server imports this file once per process, so a change to it needs a
+//   service restart (`opencode service restart`). The chain file is read again
+//   every time the plugin is set up again, which a change to any plugin file
+//   triggers.
 // - Nothing here can break the turn: every failure inside the plugin is caught
 //   and logged, and the failure is rethrown only to the caller's own effect.
 
@@ -140,8 +150,20 @@ const parseRef = (value) => {
   }
 }
 
-const refKey = (ref) => `${ref.providerID}/${ref.id}`
-const sameRef = (a, b) => a.providerID === b.providerID && a.id === b.id
+/**
+ * Config-style identity: `provider/model`, with `#variant` when the ref has one.
+ * It round-trips through parseRef, so a key names the same thing a chain entry does.
+ */
+const refKey = (ref) => `${ref.providerID}/${ref.id}${ref.variant ? `#${ref.variant}` : ""}`
+
+/** Model identity: `provider/model`. Availability and cooldowns belong to the model, not to one of its variants. */
+const modelKey = (ref) => `${ref.providerID}/${ref.id}`
+
+/** The same model, whatever variant it runs at. */
+const sameModel = (a, b) => a.providerID === b.providerID && a.id === b.id
+
+/** The same model at the same variant. */
+const sameRef = (a, b) => sameModel(a, b) && (a.variant ?? "default") === (b.variant ?? "default")
 
 /** Coerce the config file into the shape the decision uses, dropping whatever cannot be understood. */
 const normalizeConfig = (raw) => {
@@ -208,42 +230,84 @@ const route = (chains) => {
 }
 
 /**
+ * Whether the location can serve this ref.
+ *
+ * `catalog` maps `provider/model` to the variants the model publishes. A ref
+ * without a variant runs at the provider default, which every model serves. A
+ * named variant needs the model to publish it: OpenCode refuses a variant the
+ * model does not have, and the refusal is not a provider failure the plugin
+ * could fail over from.
+ */
+const servable = (ref, catalog) => {
+  const variants = catalog.get(modelKey(ref))
+  if (!variants) return false
+  if (ref.variant === undefined || ref.variant === "default") return true
+  return variants.has(ref.variant)
+}
+
+/**
+ * Whether the model is listed but does not publish the variant. The ref
+ * without its variant still works, so the failover can continue at the
+ * provider default.
+ */
+const servableWithoutVariant = (ref, catalog) => {
+  if (ref.variant === undefined || ref.variant === "default") return false
+  const variants = catalog.get(modelKey(ref))
+  return variants !== undefined && !variants.has(ref.variant)
+}
+
+/**
  * Pick the next model for a failed one, or return undefined to leave the
  * built-in retry decision alone.
  *
- * `available` holds `provider/model` keys the location can serve; `cooling`
- * holds the provider and model keys inside their cooldown; `switches` is how
- * many times this session already moved during the current turn.
+ * `catalog` holds the models the location can serve and the variants each of
+ * them publishes; `cooling` holds the provider and model keys inside their
+ * cooldown; `switches` is how many times this session already moved during the
+ * current turn.
  *
  * A plan failure disqualifies the whole provider for this decision: another
  * model on an exhausted plan would refuse the same way. A throttle disqualifies
  * only the model that returned it, so a lighter model on the same plan is still
  * worth a try.
  */
-const plan = ({ config, model, verdict, available, cooling, switches, now }) => {
+const plan = ({ config, model, verdict, catalog, cooling, switches, now }) => {
   if (!config.enabled) return undefined
   // With cascade on, the chains are one route and a spent chain continues into
   // the next; with it off, a model is served only by the chain that lists it.
   const path = config.cascade
     ? route(config.chains)
-    : config.chains.find((candidate) => candidate.some((ref) => sameRef(ref, model)))
+    : config.chains.find((candidate) => candidate.some((ref) => sameModel(ref, model)))
   if (!path) return undefined
-  const index = path.findIndex((ref) => sameRef(ref, model))
+  // The link of the variant the session runs at comes first. A chain that lists
+  // several variants of one model starts at the one in use, so the failover
+  // moves to another variant of that model instead of past it.
+  const exact = path.findIndex((ref) => sameRef(ref, model))
+  const index = exact === -1 ? path.findIndex((ref) => sameModel(ref, model)) : exact
   // The last link on the route has nowhere to go, and the turn may not exceed
   // one switch per link on the route.
   if (index < 0 || index >= path.length - 1) return undefined
   if (switches >= path.length - 1) return undefined
-  const candidate = path
-    .slice(index + 1)
-    .find(
-      (ref) =>
-        available.has(refKey(ref)) &&
-        (cooling.providers.get(ref.providerID) ?? 0) <= now &&
-        (cooling.models.get(refKey(ref)) ?? 0) <= now &&
-        !(verdict === "exhausted" && ref.providerID === model.providerID),
-    )
-  if (!candidate) return undefined
-  return { model: candidate, reason: verdict }
+  const candidates = path.slice(index + 1).filter(
+    (ref) =>
+      // Switching to the ref the session already runs is a no-op that would
+      // spend the budget and force a retry that cannot help.
+      !sameRef(ref, model) &&
+      (cooling.providers.get(ref.providerID) ?? 0) <= now &&
+      (cooling.models.get(modelKey(ref)) ?? 0) <= now &&
+      !(verdict === "exhausted" && ref.providerID === model.providerID),
+  )
+  const candidate = candidates.find((ref) => servable(ref, catalog))
+  if (candidate) return { model: candidate, reason: verdict }
+  // No link publishes the variant. A link whose model is listed still works
+  // without it, so the failover continues at the provider default and the log
+  // records the variant that was given up.
+  const degraded = candidates.find((ref) => servableWithoutVariant(ref, catalog))
+  if (!degraded) return undefined
+  return {
+    model: { providerID: degraded.providerID, id: degraded.id },
+    reason: verdict,
+    variantDropped: degraded.variant,
+  }
 }
 
 /** Append one line to the switch log. Observability only; never throws. */
@@ -266,9 +330,9 @@ const createState = () => {
     cooling: { providers, models },
     // A plan failure refuses the whole provider; a throttle refuses one model.
     coolProvider: (providerID, now, minutes) => cool(providers, providerID, now, minutes),
-    coolModel: (ref, now, minutes) => cool(models, refKey(ref), now, minutes),
+    coolModel: (ref, now, minutes) => cool(models, modelKey(ref), now, minutes),
     isCooling: (ref, now) =>
-      (providers.get(ref.providerID) ?? 0) > now || (models.get(refKey(ref)) ?? 0) > now,
+      (providers.get(ref.providerID) ?? 0) > now || (models.get(modelKey(ref)) ?? 0) > now,
     count: (sessionID) => switches.get(sessionID) ?? 0,
     charge: (sessionID) => switches.set(sessionID, (switches.get(sessionID) ?? 0) + 1),
     reset: (sessionID) => switches.delete(sessionID),
@@ -303,16 +367,24 @@ export default {
     const state = createState()
     let models = undefined
 
-    const available = async () => {
-      if (models !== undefined && models.until > Date.now()) return models.keys
+    /**
+     * The models this location can serve, each with the variants it publishes.
+     * A model the server does not list cannot be switched to, and a variant the
+     * server does not list for a model is refused by OpenCode.
+     */
+    const catalog = async () => {
+      if (models !== undefined && models.until > Date.now()) return models.entries
       const listed = await ctx.model.list()
-      const keys = new Set(
-        (listed?.data ?? [])
-          .filter((model) => model && model.enabled !== false)
-          .map((model) => refKey({ providerID: model.providerID, id: model.id })),
-      )
-      models = { keys, until: Date.now() + MODELS_TTL_MS }
-      return keys
+      const entries = new Map()
+      for (const model of listed?.data ?? []) {
+        if (!model || model.enabled === false) continue
+        entries.set(
+          modelKey({ providerID: model.providerID, id: model.id }),
+          new Set((model.variants ?? []).map((variant) => variant.id)),
+        )
+      }
+      models = { entries, until: Date.now() + MODELS_TTL_MS }
+      return entries
     }
 
     // A new prompt starts a new turn, so a plan that recovered is tried again.
@@ -333,7 +405,7 @@ export default {
           config,
           model: event.model,
           verdict,
-          available: await available(),
+          catalog: await catalog(),
           cooling: state.cooling,
           switches: state.count(event.sessionID),
           now,
@@ -351,6 +423,9 @@ export default {
           sessionID: event.sessionID,
           from: refKey(event.model),
           to: refKey(decision.model),
+          // The variant the target does not publish, when the switch ran
+          // without one.
+          variantDropped: decision.variantDropped,
           reason: decision.reason,
           error: event.error?.type,
           attempt: event.attempt,
@@ -382,8 +457,12 @@ export const internals = {
   stateDirectory,
   parseRef,
   refKey,
+  modelKey,
+  sameModel,
+  sameRef,
   classify,
   route,
+  servable,
   plan,
   createState,
   createLog,

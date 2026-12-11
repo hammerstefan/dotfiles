@@ -19,8 +19,9 @@ const {
   loadConfig,
   parseRef,
   refKey,
-  classify,
+  modelKey,
   route,
+  classify,
   plan,
   createState,
   configDirectory,
@@ -32,6 +33,14 @@ const DEEPSEEK = { providerID: "openrouter", id: "deepseek/deepseek-v4.1-flash" 
 const OTHER = { providerID: "github-copilot", id: "gpt-6-sol" }
 
 const error = (type, extra = {}) => ({ type, message: `${type} failed`, ...extra })
+
+/**
+ * The models the location can serve, each with the variants it publishes. A
+ * model without a `variants` list publishes none, so only a ref without a
+ * variant can select it.
+ */
+const catalogOf = (models) =>
+  new Map(models.map((model) => [modelKey(model), new Set(model.variants ?? [])]))
 
 const decide = ({
   model = MINIMAX,
@@ -52,7 +61,7 @@ const decide = ({
     config,
     model,
     verdict,
-    available: new Set(availableModels.map(refKey)),
+    catalog: catalogOf(availableModels),
     cooling: { providers, models },
     switches,
     now,
@@ -220,7 +229,7 @@ describe("plan", () => {
   })
 
   test("skips a model that is cooling down", () => {
-    const models = new Map([[refKey(GLM), 2_000]])
+    const models = new Map([[modelKey(GLM), 2_000]])
     expect(decide({ failure: error("provider.internal"), attempt: 4, models, now: 1_000 })).toEqual({
       model: DEEPSEEK,
       reason: "throttled",
@@ -268,6 +277,105 @@ describe("plan", () => {
   })
 })
 
+describe("variants", () => {
+  const ZAI = { providerID: "zai-coding-plan", id: "glm-5.4" }
+  const GO = { providerID: "opencode-go", id: "glm-5.3" }
+  const EFFORTS = ["low", "high", "max"]
+  const withVariant = (ref, variant) => ({ ...ref, variant })
+
+  test("switches to the variant the link names", () => {
+    expect(
+      decide({
+        chain: [withVariant(ZAI, "low"), withVariant(GO, "low")],
+        model: withVariant(ZAI, "low"),
+        availableModels: [{ ...ZAI, variants: EFFORTS }, { ...GO, variants: EFFORTS }],
+      }),
+    ).toEqual({ model: withVariant(GO, "low"), reason: "exhausted" })
+  })
+
+  test("skips a link whose model does not publish the variant", () => {
+    expect(
+      decide({
+        chain: [withVariant(ZAI, "low"), withVariant(GO, "low"), withVariant(DEEPSEEK, "low")],
+        model: withVariant(ZAI, "low"),
+        availableModels: [
+          { ...ZAI, variants: EFFORTS },
+          { ...GO, variants: ["high"] },
+          { ...DEEPSEEK, variants: EFFORTS },
+        ],
+      }),
+    ).toEqual({ model: withVariant(DEEPSEEK, "low"), reason: "exhausted" })
+  })
+
+  test("drops the variant when no link publishes it", () => {
+    expect(
+      decide({
+        chain: [withVariant(ZAI, "low"), withVariant(GO, "low")],
+        model: withVariant(ZAI, "low"),
+        availableModels: [{ ...ZAI, variants: EFFORTS }, { ...GO, variants: ["high"] }],
+      }),
+    ).toEqual({
+      model: { providerID: GO.providerID, id: GO.id },
+      reason: "exhausted",
+      variantDropped: "low",
+    })
+  })
+
+  test("keeps two links of one model that differ only by variant", () => {
+    expect(
+      decide({
+        chain: [withVariant(ZAI, "low"), withVariant(ZAI, "high")],
+        model: withVariant(ZAI, "low"),
+        failure: error("provider.internal"),
+        attempt: 4,
+        availableModels: [{ ...ZAI, variants: EFFORTS }],
+      }),
+    ).toEqual({ model: withVariant(ZAI, "high"), reason: "throttled" })
+  })
+
+  test("starts at the link of the variant in use", () => {
+    expect(
+      decide({
+        chain: [withVariant(ZAI, "low"), withVariant(ZAI, "high"), DEEPSEEK],
+        model: withVariant(ZAI, "high"),
+        availableModels: [{ ...ZAI, variants: EFFORTS }, { ...DEEPSEEK }],
+      }),
+    ).toEqual({ model: DEEPSEEK, reason: "exhausted" })
+  })
+
+  test("moves to another variant of the model it already runs", () => {
+    expect(
+      decide({
+        chain: [withVariant(ZAI, "low"), withVariant(ZAI, "high")],
+        model: ZAI,
+        failure: error("provider.internal"),
+        attempt: 4,
+        availableModels: [{ ...ZAI, variants: EFFORTS }],
+      }),
+    ).toEqual({ model: withVariant(ZAI, "high"), reason: "throttled" })
+  })
+
+  test("keeps the plan failure on the provider it refuses", () => {
+    expect(
+      decide({
+        chain: [withVariant(ZAI, "low"), withVariant(ZAI, "high")],
+        model: withVariant(ZAI, "low"),
+        availableModels: [{ ...ZAI, variants: EFFORTS }],
+      }),
+    ).toBeUndefined()
+  })
+
+  test("runs a link without a variant at the provider default", () => {
+    expect(
+      decide({
+        chain: [ZAI, GO],
+        model: ZAI,
+        availableModels: [{ ...ZAI, variants: EFFORTS }, { ...GO, variants: EFFORTS }],
+      }),
+    ).toEqual({ model: GO, reason: "exhausted" })
+  })
+})
+
 describe("plan across cascading chains", () => {
   // A->B, C->D, E->F->G: three chains, one route.
   const A = { providerID: "plan-a", id: "a" }
@@ -291,7 +399,7 @@ describe("plan across cascading chains", () => {
       config,
       model,
       verdict: "exhausted",
-      available: new Set(chains.flat().map(refKey)),
+      catalog: catalogOf(chains.flat()),
       cooling: { providers, models },
       switches,
       now: 1_000,
@@ -408,6 +516,56 @@ describe("setup", () => {
     await hooks.get("retry")(event)
 
     expect(switches).toEqual([{ sessionID: "ses_a", model: GLM }])
+    expect(event.decision).toEqual({ retry: true, delay: 250 })
+  })
+
+  test("switches to the variant the chain names", async () => {
+    const zai = { providerID: "zai-coding-plan", id: "glm-5.4" }
+    const go = { providerID: "opencode-go", id: "glm-5.3" }
+    await configure({ chains: [[`${zai.providerID}/${zai.id}#low`, `${go.providerID}/${go.id}#low`]] })
+    const { context, hooks, switches } = createContext({
+      models: [
+        { ...zai, variants: [{ id: "low" }] },
+        { ...go, variants: [{ id: "low" }] },
+      ],
+    })
+    await failover.setup(context)
+
+    const event = {
+      sessionID: "ses_a",
+      model: { ...zai, variant: "low" },
+      error: error("provider.auth"),
+      attempt: 2,
+      decision: { retry: false },
+    }
+    await hooks.get("retry")(event)
+
+    expect(switches).toEqual([{ sessionID: "ses_a", model: { ...go, variant: "low" } }])
+    expect(event.decision).toEqual({ retry: true, delay: 250 })
+  })
+
+  test("runs the target without a variant the model does not publish", async () => {
+    const zai = { providerID: "zai-coding-plan", id: "glm-5.4" }
+    const go = { providerID: "opencode-go", id: "glm-5.3" }
+    await configure({ chains: [[`${zai.providerID}/${zai.id}#low`, `${go.providerID}/${go.id}#low`]] })
+    const { context, hooks, switches } = createContext({
+      models: [
+        { ...zai, variants: [{ id: "low" }] },
+        { ...go, variants: [] },
+      ],
+    })
+    await failover.setup(context)
+
+    const event = {
+      sessionID: "ses_a",
+      model: { ...zai, variant: "low" },
+      error: error("provider.auth"),
+      attempt: 2,
+      decision: { retry: false },
+    }
+    await hooks.get("retry")(event)
+
+    expect(switches).toEqual([{ sessionID: "ses_a", model: { providerID: go.providerID, id: go.id } }])
     expect(event.decision).toEqual({ retry: true, delay: 250 })
   })
 
